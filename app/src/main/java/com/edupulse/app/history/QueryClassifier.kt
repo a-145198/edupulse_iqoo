@@ -51,6 +51,9 @@ object QueryClassifier {
             is PhysicsDiagram.BiologyCell -> return QuerySubject.BIOLOGY
             is PhysicsDiagram.BiologyGenetics -> return QuerySubject.BIOLOGY
             is PhysicsDiagram.EcosystemPyramid -> return QuerySubject.BIOLOGY
+            is PhysicsDiagram.Geometry -> return QuerySubject.MATH
+            is PhysicsDiagram.Statistical -> return QuerySubject.MATH
+            is PhysicsDiagram.CustomSimulation -> return QuerySubject.PHYSICS
             else -> Unit
         }
 
@@ -104,7 +107,9 @@ object QueryClassifier {
         if (text.contains("solve for") || text.contains("equation") || text.contains("derivative") ||
             text.contains("integral") || text.contains("matrix") || text.contains("triangle") ||
             text.contains("polynomial") || text.contains("algebra") || text.contains("logarithm") ||
-            text.contains("calculus") || text.contains("quadratic") || text.contains("geometry")) {
+            text.contains("calculus") || text.contains("quadratic") || text.contains("geometry") ||
+            text.contains("mean") || text.contains("median") || text.contains("mode") ||
+            text.contains("statistics") || text.contains("marks obtained") || text.contains("standard deviation")) {
             return QuerySubject.MATH
         }
 

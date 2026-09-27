@@ -341,8 +341,8 @@ All performance metrics were gathered on physical hardware (**Google Pixel 6a**,
 
 | File Path | Description |
 | :--- | :--- |
-| [`EduPulse_Pitch_Deck.pdf`](file:///Users/adeshnarayanatellakua/documents/edupulse/EduPulse_Pitch_Deck.pdf) | Submission-ready 10-slide pitch deck (515 KB) with embedded hardware screenshots. |
-| [`EduPulse_Pitch_Deck.pptx`](file:///Users/adeshnarayanatellakua/documents/edupulse/EduPulse_Pitch_Deck.pptx) | Editable PowerPoint / Keynote presentation deck (566 KB) formatted in 16:9 widescreen. |
+| [`EduPulse_Pitch_Deck.pdf`](file:///Users/adeshnarayanatellakua/documents/edupulse/EduPulse_Pitch_Deck.pdf) | Submission-ready 10-slide pitch deck (1.1 MB) in 16:9 widescreen covering the STEM Abstraction Gap, CBSE Class 11/12 OKF grounding, and live hardware screenshots. |
+| [`EduPulse_Pitch_Deck.pptx`](file:///Users/adeshnarayanatellakua/documents/edupulse/EduPulse_Pitch_Deck.pptx) | Editable PowerPoint / Keynote presentation deck (1.1 MB) in 16:9 widescreen with vector layout cards and embedded device screenshots. |
 | [`PITCH_DECK.md`](file:///Users/adeshnarayanatellakua/documents/edupulse/PITCH_DECK.md) | Comprehensive slide-by-slide presenter guide, script, and judging criteria breakdown. |
 
 ---

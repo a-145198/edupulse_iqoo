@@ -1,5 +1,6 @@
 package com.edupulse.app.diagram
 
+import com.edupulse.app.physics.PhysicsWorld2D
 import java.util.Locale
 import java.util.regex.Pattern
 import kotlin.math.*
@@ -19,12 +20,22 @@ import kotlin.math.*
 object DiagramExtractor {
 
     private val EXPLICIT_TAG_PATTERN: Pattern = Pattern.compile(
-        "\\[DIAGRAM:(KINEMATICS|FREE_BODY|PROJECTILE|GRAPH|ATOM|PH|PUNNETT|CIRCUIT|PENDULUM|WAVE|REACTION|CELL|PYRAMID)(.*?)(?:\\]|\\[/DIAGRAM\\])",
+        "\\[?DIAGRAM(?::|\\s+)([A-Za-z0-9_]+)(.*?)(?:\\]|\\[/DIAGRAM\\])",
         Pattern.CASE_INSENSITIVE or Pattern.DOTALL
     )
 
-    fun stripDiagramTags(text: String): String =
-        text.replace(EXPLICIT_TAG_PATTERN.toRegex(), "").trim()
+    fun stripDiagramTags(text: String): String {
+        var clean = text.replace(Regex("""\[?DIAGRAM(?::|\s+)[\s\S]*?(?:\]|\[/DIAGRAM\])""", RegexOption.IGNORE_CASE), "")
+        clean = clean.replace(EXPLICIT_TAG_PATTERN.toRegex(), "")
+        clean = clean.replace(Regex("""```(?:simulation|sim|html|js|javascript)?\s*[\r\n]+([\s\S]*?)```""", RegexOption.IGNORE_CASE)) { matchResult ->
+            val inner = matchResult.groupValues[1]
+            if (inner.contains(Regex("""<canvas|<svg|<script|<!DOCTYPE|<html""", RegexOption.IGNORE_CASE))) "" else matchResult.value
+        }
+        clean = clean.replace(Regex("""\[SIMULATION(?::CODE)?\][\s\S]*?\[/SIMULATION(?::CODE)?\]""", RegexOption.IGNORE_CASE), "")
+        clean = clean.replace(Regex("""(?:<!DOCTYPE\s+html|<html|<div id=["']?sim|<canvas)[\s\S]*?(?:</html>|</script>|</canvas>|$)""", RegexOption.IGNORE_CASE), "")
+        clean = clean.replace(Regex("""(?i)\b(?:here is the )?(?:interactive )?simulation:?\s*$"""), "")
+        return clean.trim()
+    }
 
     fun normalizeForPhysics(raw: String): String {
         var text = raw.replace('%', ' ')
@@ -55,21 +66,73 @@ object DiagramExtractor {
     }
 
     fun extract(text: String, query: String = ""): PhysicsDiagram? {
-        val normCombined = normalizeForPhysics("$query\n$text")
+        val normQuery = normalizeForPhysics(query)
+        val normText = normalizeForPhysics(text)
+        val combined = "$normQuery\n$normText"
+
+        // If the problem explicitly involves an inclined plane / ramp / wedge, prioritize incline plane physics
+        val hasIncline = combined.contains(
+            Regex("""\b(incline[ds]?|ramp|wedge|slope[ds]?|slides?\s+down|sliding\s+down|sliding\s+on\s+an\s+incline)\b""", RegexOption.IGNORE_CASE)
+        )
+        if (hasIncline) {
+            extractInclinePlaneHeuristic(normText, normQuery)?.let { return it }
+        }
+
+        // 1. Explicit structured tag emitted by the LLM
         extractFromTag(text, query)?.let { return it }
-        extractMathHeuristic(normCombined, query)?.let { return it }
-        extractChemistryAtomHeuristic(normCombined, query)?.let { return it }
-        extractChemistryPhHeuristic(normCombined, query)?.let { return it }
-        extractChemistryReactionHeuristic(normCombined, query)?.let { return it }
-        extractBiologyGeneticsHeuristic(normCombined, query)?.let { return it }
-        extractBiologyCellHeuristic(normCombined, query)?.let { return it }
-        extractEcosystemPyramidHeuristic(normCombined, query)?.let { return it }
-        extractElectricCircuitHeuristic(normCombined, query)?.let { return it }
-        extractHarmonicPendulumHeuristic(normCombined, query)?.let { return it }
-        extractWaveMotionHeuristic(normCombined, query)?.let { return it }
-        extractProjectileHeuristic(normCombined, query)?.let { return it }
-        extractKinematicsHeuristic(normCombined, query)?.let { return it }
-        return extractFreeBodyHeuristic(normCombined, query)
+
+        // 2. Inclined Plane Physics (Ramp, Wedge, Friction, Sliding Block)
+        extractInclinePlaneHeuristic(normText, normQuery)?.let { return it }
+
+        // 3. Geometry Heuristic (Triangular field, rectangular plot, circular field, agricultural mensuration)
+        extractGeometryHeuristic(normText, normQuery)?.let { return it }
+
+        // 4. Statistics & Data Distribution Heuristic (Mean, Median, Mode, Data distributions)
+        extractStatisticalHeuristic(normText, normQuery)?.let { return it }
+
+        // 5. Projectile heuristic (launch speed, angle, range, max height, time)
+        extractProjectileHeuristic(normText, normQuery)?.let { return it }
+
+        // 4. Free-body force heuristic (Normal, gravity, applied, friction)
+        extractFreeBodyHeuristic(normText, normQuery)?.let { return it }
+
+        // 5. Kinematics heuristic (v, u, a, s, t, F, m - full SI solver)
+        extractKinematicsHeuristic(normText, normQuery)?.let { return it }
+
+        // 6. Mathematics Function Grapher (Quadratic, Linear, Roots)
+        extractMathHeuristic(normText, normQuery)?.let { return it }
+
+        // 7. Chemistry: Bohr Atomic Model (Shells K, L, M, N)
+        extractChemistryAtomHeuristic(normText, normQuery)?.let { return it }
+
+        // 8. Chemistry: pH Scale
+        extractChemistryPhHeuristic(normText, normQuery)?.let { return it }
+
+        // 9. Biology: Punnett Square Genetics
+        extractBiologyGeneticsHeuristic(normText, normQuery)?.let { return it }
+
+        // 10. Physics: Electric Circuit & Ohm's Law
+        extractElectricCircuitHeuristic(normText, normQuery)?.let { return it }
+
+        // 11. Physics: Harmonic Pendulum
+        extractHarmonicPendulumHeuristic(normText, normQuery)?.let { return it }
+
+        // 12. Physics: Wave Motion
+        extractWaveMotionHeuristic(normText, normQuery)?.let { return it }
+
+        // 13. Chemistry: Chemical Reaction & Stoichiometry
+        extractChemistryReactionHeuristic(normText, normQuery)?.let { return it }
+
+        // 14. Biology: Cell Organelles
+        extractBiologyCellHeuristic(normText, normQuery)?.let { return it }
+
+        // 15. Biology: Ecosystem Energy Pyramid
+        extractEcosystemPyramidHeuristic(normText, normQuery)?.let { return it }
+
+        // 16. Fallback: Custom simulation if LLM outputted custom simulation code
+        extractCustomSimulation(text, query)?.let { return it }
+
+        return null
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -129,7 +192,7 @@ object DiagramExtractor {
     )
 
     private val INIT_VEL_PAT = listOf(
-        Regex("""(?:initial\s+velocity|initial\s+speed|launch\s+velocity|launch\s+speed|u|v_?0)\s*(?:of|is|[=:])?\s*($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:initial\s+velocity|initial\s+speed|launch\s+velocity|launch\s+speed|u|v_?0)\s*(?:\([a-z0-9_]+\))?\s*(?:of|is|[=:])?\s*($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?:moves?|moving|travels?|travelling?|traveling?|runs?|running|drives?|driving|goes|going|launched?|thrown?|projected?|kicked?)\s+(?:at|with)?\s*(?:an?\s+(?:initial\s+)?(?:speed|velocity)\s+(?:of\s+)?)?($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?:with|at)\s+(?:an?\s+)?(?:initial\s+)?(?:uniform\s+)?(?:speed|velocity)\s+(?:of\s+)?($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?:speed|velocity)\s+(?:of|is|=)\s*($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
@@ -139,12 +202,12 @@ object DiagramExtractor {
     )
 
     private val FINAL_VEL_PAT = listOf(
-        Regex("""(?:final\s+velocity|final\s+speed|v_?f?)\s*[=:]\s*($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:final\s+velocity|final\s+speed|v_?f?)\s*(?:\([a-z0-9_]+\))?\s*[=:]\s*($N\s*$VEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?:slows?\s+down\s+to|decreases?\s+to|increases?\s+to|reaches?|becomes?)\s*($N\s*$VEL_U)""", RegexOption.IGNORE_CASE)
     )
 
     private val ACCEL_PAT = listOf(
-        Regex("""(?:acceleration|retardation|deceleration)\s*[=:]\s*($N\s*$ACCEL_U)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:acceleration|retardation|deceleration)\s*(?:\([a-z0-9_]+\))?\s*[=:]\s*($N\s*$ACCEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?<![a-z])a\s*[=:]\s*($N\s*$ACCEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""accelerates?\s+(?:uniformly\s+)?(?:at\s+)?($N\s*$ACCEL_U)""", RegexOption.IGNORE_CASE),
         Regex("""with\s+(?:a[n]?\s+)?(?:uniform\s+)?(?:acceleration|retardation)\s+(?:of\s+)?($N\s*$ACCEL_U)""", RegexOption.IGNORE_CASE),
@@ -159,15 +222,16 @@ object DiagramExtractor {
     )
 
     private val DISTANCE_PAT = listOf(
-        Regex("""(?:distance|displacement|s|d)\s*(?:travelled|covered|before\s+stopping|of\s+stopping)?\s*[=:]\s*($N\s*$DIST_U)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:stopping|braking)\s+distance\s*(?:is|=|of|:)?\s*($N\s*(?:km|m\b|meters?))""", RegexOption.IGNORE_CASE),
+        Regex("""(?:distance|displacement)\s*(?:travelled|covered|before\s+stopping|of\s+stopping)?\s*[=:]\s*($N\s*$DIST_U)""", RegexOption.IGNORE_CASE),
+        Regex("""(?<![a-z])s\s*[=:]\s*($N\s*$DIST_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?:covers?|covering|travels?\s+a\s+distance\s+of|stops?\s+after(?:\s+(?:covering|travelling?))?|comes\s+to\s+rest\s+(?:after|in))\s+($N\s*(?:km|cm|m\b))""", RegexOption.IGNORE_CASE),
         Regex("""(?:over|in)\s+a\s+(?:total\s+)?distance\s+of\s+($N\s*(?:km|m\b|meters?))""", RegexOption.IGNORE_CASE),
-        Regex("""stopping\s+distance\s*(?:is|=|of)?\s*($N\s*(?:km|m\b|meters?))""", RegexOption.IGNORE_CASE),
         Regex("""(?:within|over)\s+($N\s*(?:meters?|m\b))(?!\s*/)""", RegexOption.IGNORE_CASE)
     )
 
     private val TIME_PAT = listOf(
-        Regex("""(?:time|t)\s*(?:taken|of\s+flight)?\s*[=:]\s*($N\s*$TIME_U)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:time|t)\s*(?:\([a-z0-9_]+\))?\s*(?:taken|of\s+flight)?\s*[=:]\s*($N\s*$TIME_U)""", RegexOption.IGNORE_CASE),
         Regex("""(?:in|for|after|within)\s+($N\s*(?:s(?:ec(?:onds?)?)?\b|min(?:utes?)?|h(?:ours?|r)?))""", RegexOption.IGNORE_CASE)
     )
 
@@ -266,9 +330,16 @@ object DiagramExtractor {
         }
         val a    = if (isDecel) -aAbs else aAbs
         val t    = k.t ?: if (aAbs > 0f) abs(v - u) / aAbs else 4f
-        val dist = k.s?.let { abs(it) } ?: abs(u * t + 0.5f * a * t * t)
         val m    = k.m ?: 5f
         val fMag = k.f?.let { abs(it) } ?: (m * aAbs)
+
+        // Physics engine validation: recompute distance from solved u/a/t
+        // If provided s deviates >15% from physics truth, use the computed value
+        val computedS = abs(u * t + 0.5f * a * t * t)
+        val dist = if (k.s != null) {
+            val ratio = abs(k.s!!) / computedS.coerceAtLeast(0.001f)
+            if (ratio in 0.85f..1.15f) abs(k.s!!) else computedS
+        } else computedS
 
         return PhysicsDiagram.Kinematics(
             mass            = "%.1f kg".format(Locale.US, m),
@@ -294,11 +365,27 @@ object DiagramExtractor {
         val body = matcher.group(2) ?: ""
 
         val p = mutableMapOf<String, String>()
-        body.split(Regex("[|,\n]")).forEach { pair ->
-            val parts = pair.split(Regex("[:=]"), 2)
-            if (parts.size == 2) p[parts[0].trim().lowercase()] = parts[1].trim()
+        val kvPattern = Regex("""([a-zA-Z_][a-zA-Z0-9_]*)\s*[:=]\s*(\{[^}]*\}|\[[^\]]*\]|[^|,\n]+)""")
+        val matches = kvPattern.findAll(body).toList()
+        if (matches.isNotEmpty()) {
+            matches.forEach { match ->
+                val k = match.groupValues[1].trim().lowercase()
+                val v = match.groupValues[2].trim()
+                p[k] = v
+            }
+        } else {
+            body.split(Regex("[|,\n]")).forEach { pair ->
+                val parts = pair.split(Regex("[:=]"), 2)
+                if (parts.size == 2) p[parts[0].trim().lowercase()] = parts[1].trim()
+            }
         }
-        fun pf(vararg keys: String) = keys.firstNotNullOfOrNull { p[it]?.toFloatOrNull() }
+        fun pf(vararg keys: String): Float? = keys.firstNotNullOfOrNull { key ->
+            p[key]?.let { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.contains("...")) null
+                else siValue(trimmed) ?: trimmed.toFloatOrNull()
+            }
+        }
 
         return when (type) {
             "KINEMATICS" -> {
@@ -307,18 +394,44 @@ object DiagramExtractor {
                     v = pf("v", "final_velocity"),
                     a = pf("a", "acceleration"),
                     t = pf("t", "time"),
-                    s = pf("s", "d", "distance"),
+                    s = pf("s", "d", "distance")?.let { abs(it) },
                     m = pf("mass", "m"),
                     f = pf("f", "force")
                 )
-                val isDecel = (k.v ?: 0f) < (k.u ?: 0f) ||
-                    p["a"]?.startsWith("-") == true || p["f"]?.startsWith("-") == true
-                if (k.a != null && isDecel) k.a = -abs(k.a!!)
-                kinematicsFromSolved(solve(k), isDecel)
+                val count = listOfNotNull(k.u, k.v, k.a, k.t, k.s, k.m, k.f).size
+                if (count < 2) {
+                    val normQuery = normalizeForPhysics(query)
+                    val normText = normalizeForPhysics(text)
+                    extractKinematicsHeuristic(normText, normQuery) ?: run {
+                        val isDecel = (k.v ?: 0f) < (k.u ?: 0f) ||
+                            p["a"]?.startsWith("-") == true || p["f"]?.startsWith("-") == true
+                        if (k.a != null && isDecel) k.a = -abs(k.a!!)
+                        kinematicsFromSolved(solve(k), isDecel)
+                    }
+                } else {
+                    val isDecel = (k.v ?: 0f) < (k.u ?: 0f) ||
+                        p["a"]?.startsWith("-") == true || p["f"]?.startsWith("-") == true
+                    if (k.a != null && isDecel) k.a = -abs(k.a!!)
+                    kinematicsFromSolved(solve(k), isDecel)
+                }
             }
             "FREE_BODY"  -> {
-                val combined = normalizeForPhysics("$query\n$text")
-                extractKinematicsHeuristic(combined, query) ?: buildKinematicsFromFreeBody(p, text, query)
+                val normQuery = normalizeForPhysics(query)
+                val normText = normalizeForPhysics(text)
+                val normCombined = "$normQuery\n$normText"
+                val hasIncline = normCombined.contains(
+                    Regex("""\b(incline[ds]?|ramp|wedge|slope[ds]?|slides?\s+down|sliding\s+down|sliding\s+on\s+an\s+incline)\b""", RegexOption.IGNORE_CASE)
+                )
+                if (hasIncline) {
+                    extractInclinePlaneHeuristic(normText, normQuery) ?: buildInclinePlaneFromMap(p, text, query)
+                } else if (p.containsKey("angle") || p.containsKey("theta")) {
+                    buildInclinePlaneFromMap(p, text, query)
+                } else {
+                    extractKinematicsHeuristic(normText, normQuery) ?: buildKinematicsFromFreeBody(p, text, query)
+                }
+            }
+            "INCLINE", "INCLINED_PLANE", "INCLINE_PLANE", "RAMP" -> {
+                buildInclinePlaneFromMap(p, text, query)
             }
             "PROJECTILE" -> {
                 if (p.isEmpty() || (!p.containsKey("angle") && !p.containsKey("theta") && !p.containsKey("v") && !p.containsKey("u"))) {
@@ -337,6 +450,8 @@ object DiagramExtractor {
             "REACTION"   -> buildChemistryReaction(p)
             "CELL"       -> buildBiologyCell(p)
             "PYRAMID"    -> buildEcosystemPyramid(p)
+            "GEOMETRY"   -> buildGeometryFromMap(p, text, query)
+            "STATISTICAL", "STATISTICS" -> buildStatisticalFromTag(p, body, text, query)
             else         -> null
         }
     }
@@ -379,7 +494,7 @@ object DiagramExtractor {
         val fSI = firstSI(combined, FORCE_PAT)
 
         // --- Distance ---
-        val sSI = firstSI(combined, DISTANCE_PAT)
+        val sSI = firstSI(combined, DISTANCE_PAT)?.let { abs(it) }
 
         // --- Time ---
         val tSI = firstSI(combined, TIME_PAT)
@@ -435,14 +550,30 @@ object DiagramExtractor {
         rangeM: Float? = null, heightM: Float? = null, tFlightS: Float? = null
     ): PhysicsDiagram.Projectile {
         val g = 9.8f
-        val rad  = angleDeg * PI.toFloat() / 180f
+        val clampedAngle = angleDeg.coerceIn(1f, 89f)
+        val clampedV0 = v0.coerceAtLeast(0.5f)
+        val rad  = clampedAngle * PI.toFloat() / 180f
         val sinA = sin(rad)
-        val tFlight = tFlightS ?: (2f * v0 * sinA / g)
-        val hMax    = heightM  ?: (v0 * v0 * sinA * sinA / (2f * g))
-        val range   = rangeM   ?: (v0 * v0 * sin(2f * rad) / g)
+
+        // Physics engine always computes the authoritative values from seed inputs
+        val computedTFlight = 2f * clampedV0 * sinA / g
+        val computedHMax    = clampedV0 * clampedV0 * sinA * sinA / (2f * g)
+        val computedRange   = clampedV0 * clampedV0 * sin(2f * rad) / g
+
+        // Validate LLM-provided values — if they deviate >15% from physics, discard them
+        fun validate(llmVal: Float?, computed: Float): Float {
+            if (llmVal == null || llmVal <= 0f) return computed
+            val ratio = llmVal / computed
+            return if (ratio in 0.85f..1.15f) llmVal else computed  // trust physics over LLM
+        }
+
+        val tFlight = validate(tFlightS, computedTFlight)
+        val hMax    = validate(heightM,  computedHMax)
+        val range   = validate(rangeM,   computedRange)
+
         return PhysicsDiagram.Projectile(
-            angle        = "%.1f°".format(Locale.US, angleDeg),
-            velocity     = "%.1f m/s".format(Locale.US, v0),
+            angle        = "%.1f°".format(Locale.US, clampedAngle),
+            velocity     = "%.1f m/s".format(Locale.US, clampedV0),
             range        = "%.2f m".format(Locale.US, range),
             maxHeight    = "%.2f m".format(Locale.US, hMax),
             timeOfFlight = "%.2f s".format(Locale.US, tFlight)
@@ -531,6 +662,34 @@ object DiagramExtractor {
             appliedForce  = "%.1f N".format(Locale.US, applied),
             frictionForce = "%.1f N".format(Locale.US, friction),
             netForce      = "%.1f N".format(Locale.US, net)
+        )
+    }
+
+    private fun buildInclinePlaneFromMap(p: Map<String, String>, text: String = "", query: String = ""): PhysicsDiagram.InclinePlane {
+        val combined = "$query\n$text"
+        fun pf(vararg keys: String) = keys.firstNotNullOfOrNull { p[it]?.toFloatOrNull() }
+        val angle = pf("angle", "theta", "deg", "degrees") ?: 30f
+        val mass = pf("mass", "m") ?: 5f
+        val frictionCoeff = pf("friction", "mu", "u", "coeff", "frictioncoeff", "mu_k") ?: 0.2f
+        val length = pf("length", "l", "s", "distance") ?: 10f
+
+        val g = 9.8f
+        val rad = Math.toRadians(angle.toDouble()).toFloat()
+        val normalF = mass * g * cos(rad)
+        val parallelF = mass * g * sin(rad)
+        val frictionF = frictionCoeff * normalF
+        val accel = max(0f, g * (sin(rad) - frictionCoeff * cos(rad)))
+
+        return PhysicsDiagram.InclinePlane(
+            angleDegrees = angle,
+            mass = mass,
+            frictionCoeff = frictionCoeff,
+            length = length,
+            acceleration = accel,
+            normalForce = normalF,
+            gravityForce = mass * g,
+            parallelForce = parallelF,
+            frictionForce = frictionF
         )
     }
 
@@ -1050,4 +1209,668 @@ object DiagramExtractor {
             primaryEnergy = energy.coerceIn(100f, 1000000f)
         )
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Mathematics: Statistics & Data Distribution (Mean, Median, Mode)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private fun buildStatisticalFromTag(
+        p: Map<String, String>,
+        body: String,
+        text: String = "",
+        query: String = ""
+    ): PhysicsDiagram.Statistical {
+        val rawData = p["data"] ?: p["values"] ?: p["marks"] ?: ""
+        var nums = Regex("""[0-9]+(?:\.[0-9]+)?""").findAll(rawData).mapNotNull { it.value.toFloatOrNull() }.toList()
+
+        if (nums.isEmpty()) {
+            nums = extractNumbersList(query).ifEmpty { extractNumbersList(text) }
+        }
+
+        val sorted = nums.sorted()
+        val calculatedMean = if (nums.isNotEmpty()) nums.sum() / nums.size else null
+        val mean = p["mean"]?.toFloatOrNull() ?: calculatedMean ?: 0f
+
+        val calculatedMedian = if (sorted.isNotEmpty()) {
+            if (sorted.size % 2 == 1) sorted[sorted.size / 2]
+            else (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2f
+        } else null
+        val median = p["median"]?.toFloatOrNull() ?: calculatedMedian ?: 0f
+
+        val freqMap = nums.groupingBy { it }.eachCount()
+        val maxCount = freqMap.values.maxOrNull() ?: 1
+        val calculatedMode = if (freqMap.isNotEmpty() && maxCount > 1) {
+            freqMap.entries.firstOrNull { it.value == maxCount }?.key
+        } else if (freqMap.isNotEmpty()) {
+            freqMap.keys.first()
+        } else null
+        val mode = p["mode"]?.toFloatOrNull() ?: calculatedMode ?: mean
+
+        val minVal = sorted.firstOrNull() ?: (mean - 5f)
+        val maxVal = sorted.lastOrNull() ?: (mean + 5f)
+
+        return PhysicsDiagram.Statistical(
+            title = p["title"] ?: "Statistics: Mean, Median & Mode",
+            dataPoints = if (nums.isNotEmpty()) nums else listOf(minVal, median, maxVal),
+            mean = mean,
+            median = median,
+            mode = mode,
+            minVal = minVal,
+            maxVal = maxVal,
+            frequencyMap = freqMap
+        )
+    }
+
+    private fun extractStatisticalHeuristic(text: String, query: String): PhysicsDiagram.Statistical? {
+        return try {
+            val combined = "$query\n$text"
+            val isStats = combined.contains(
+                Regex("""\b(mean|median|mode|average\s+of|marks\s+obtained|marks\s+of|scores?\s+of|frequency\s+distribution|standard\s+deviation|data\s+set|test\s+scores?)\b""", RegexOption.IGNORE_CASE)
+            )
+            if (!isStats) return null
+
+            val numbers = extractNumbersList(query).ifEmpty { extractNumbersList(text) }
+            if (numbers.size < 3) return null
+
+            val sorted = numbers.sorted()
+            val mean = numbers.sum() / numbers.size
+            val median = if (sorted.size % 2 == 1) {
+                sorted[sorted.size / 2]
+            } else {
+                (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2f
+            }
+            val freqMap = numbers.groupingBy { it }.eachCount()
+            val maxFreq = freqMap.values.maxOrNull() ?: 1
+            val mode = if (maxFreq > 1) {
+                freqMap.entries.firstOrNull { it.value == maxFreq }?.key ?: mean
+            } else {
+                sorted[sorted.size / 2]
+            }
+
+            PhysicsDiagram.Statistical(
+                title = "Statistics: Mean, Median & Mode",
+                dataPoints = numbers,
+                mean = mean,
+                median = median,
+                mode = mode,
+                minVal = sorted.first(),
+                maxVal = sorted.last(),
+                frequencyMap = freqMap
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun extractNumbersList(text: String): List<Float> {
+        return try {
+            val listPattern = Regex("""(?:\{|\[)?([0-9]+(?:\.[0-9]+)?(?:\s*,\s*[0-9]+(?:\.[0-9]+)?){2,})(?:\}|\])?""")
+            val match = listPattern.find(text)
+            if (match != null) {
+                val listStr = match.groupValues[1]
+                val parsed = Regex("""[0-9]+(?:\.[0-9]+)?""").findAll(listStr).mapNotNull { it.value.toFloatOrNull() }.toList()
+                if (parsed.isNotEmpty()) return parsed
+            }
+            val colonPattern = Regex("""(?:are|is|values|data|scores|marks|numbers)\s*[:=]\s*([0-9\s,\.]+)""", RegexOption.IGNORE_CASE)
+            val colonMatch = colonPattern.find(text)
+            if (colonMatch != null) {
+                val listStr = colonMatch.groupValues[1]
+                val parsed = Regex("""[0-9]+(?:\.[0-9]+)?""").findAll(listStr).mapNotNull { it.value.toFloatOrNull() }.toList()
+                if (parsed.size >= 3) return parsed
+            }
+            emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Mathematics: Geometric Shape & Mensuration (Fields, Triangles, Polygons)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private fun buildGeometryFromMap(p: Map<String, String>, text: String = "", query: String = ""): PhysicsDiagram.Geometry {
+        val shape = p["shape"]?.uppercase() ?: p["type"]?.uppercase() ?: "TRIANGLE"
+        val base = p["base"]?.toFloatOrNull() ?: p["b"]?.toFloatOrNull()
+        val height = p["height"]?.toFloatOrNull() ?: p["h"]?.toFloatOrNull()
+        val sideA = p["a"]?.toFloatOrNull() ?: p["sidea"]?.toFloatOrNull() ?: p["s1"]?.toFloatOrNull()
+        val sideB = p["b_side"]?.toFloatOrNull() ?: p["sideb"]?.toFloatOrNull() ?: p["s2"]?.toFloatOrNull()
+        val sideC = p["c"]?.toFloatOrNull() ?: p["sidec"]?.toFloatOrNull() ?: p["s3"]?.toFloatOrNull()
+        val length = p["length"]?.toFloatOrNull() ?: p["l"]?.toFloatOrNull()
+        val width = p["width"]?.toFloatOrNull() ?: p["w"]?.toFloatOrNull()
+        val radius = p["radius"]?.toFloatOrNull() ?: p["r"]?.toFloatOrNull()
+        val cost = p["cost"]?.toFloatOrNull()
+        val rate = p["rate"]?.toFloatOrNull()
+        val unit = p["unit"] ?: "m"
+        var area = p["area"]?.toFloatOrNull()
+
+        var finalBase = base
+        var finalHeight = height
+
+        // Check for 3 triangle sides (Heron's Formula)
+        val threeSides = if (sideA != null && sideB != null && sideC != null) {
+            Triple(sideA, sideB, sideC)
+        } else {
+            extractTriangleSides("$query\n$text")
+        }
+
+        if (shape == "TRIANGLE" && threeSides != null) {
+            val sorted = listOf(threeSides.first, threeSides.second, threeSides.third).sorted()
+            val a = sorted[0]
+            val b = sorted[1]
+            val c = sorted[2] // longest side as base
+            val tri = PhysicsWorld2D.TriangleState(a, b, c)
+            return PhysicsDiagram.Geometry(
+                shapeType = "TRIANGLE",
+                subtype = "HERON",
+                title = p["title"] ?: "Triangular Park (Heron's Formula)",
+                base = c,
+                height = tri.altitude,
+                sideA = a,
+                sideB = b,
+                sideC = c,
+                area = tri.area,
+                perimeter = a + b + c,
+                cost = cost,
+                rate = rate,
+                unit = unit,
+                description = p["desc"] ?: p["description"] ?: "Triangular Park with sides %.1f%s, %.1f%s, %.1f%s (Altitude: %.1f%s)".format(
+                    Locale.US, a, unit, b, unit, c, unit, tri.altitude, unit
+                )
+            )
+        }
+
+        val isAgri = (cost != null && rate != null) || (shape == "FIELD")
+        val subtype = if (isAgri) "AGRICULTURAL" else "BASE_HEIGHT"
+
+        if (shape == "TRIANGLE" || shape == "FIELD") {
+            if (cost != null && rate != null && rate > 0f && area == null) {
+                val ha = cost / rate
+                area = ha * 10000f // 1 hectare = 10,000 m²
+            }
+            if (area != null && finalHeight == null && finalBase != null && finalBase > 0f) {
+                finalHeight = (2f * area) / finalBase
+            } else if (area != null && finalBase == null && finalHeight != null && finalHeight > 0f) {
+                finalBase = (2f * area) / finalHeight
+            }
+            if (area == null && finalBase != null && finalHeight != null) {
+                area = 0.5f * finalBase * finalHeight
+            }
+        } else if (shape == "RECTANGLE") {
+            if (area == null && length != null && width != null) {
+                area = length * width
+            }
+        } else if (shape == "CIRCLE") {
+            if (area == null && radius != null) {
+                area = (PI * radius * radius).toFloat()
+            }
+        }
+
+        return PhysicsDiagram.Geometry(
+            shapeType = shape,
+            subtype = subtype,
+            title = if (shape == "TRIANGLE") (if (isAgri) "Triangular Field" else "Triangle (Base & Height)") else "$shape Field",
+            base = finalBase,
+            height = finalHeight,
+            sideA = sideA,
+            sideB = sideB,
+            sideC = sideC,
+            length = length,
+            width = width,
+            radius = radius,
+            area = area,
+            cost = cost,
+            rate = rate,
+            unit = unit,
+            description = p["desc"] ?: p["description"] ?: ""
+        )
+    }
+
+    private fun extractTriangleSides(text: String): Triple<Float, Float, Float>? {
+        // Pattern 1: Explicit "sides ... are/of/with 50, 78, 112"
+        val p1 = Regex(
+            """(?:sides?(?:\s+of\s+(?:a|the)?\s*triang\w*)?\s*(?:are|:|=|\bwith\b)?)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b|met(?:er|re)s?)?\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b|met(?:er|re)s?)?\s*(?:,|and|\&)?\s*([0-9]+(?:\.[0-9]+)?)\s*(m\b|cm\b|km\b|mm\b|met(?:er|re)s?)?""",
+            RegexOption.IGNORE_CASE
+        )
+        p1.find(text)?.let { m ->
+            val s1 = m.groupValues[1].toFloatOrNull()
+            val s2 = m.groupValues[2].toFloatOrNull()
+            val s3 = m.groupValues[3].toFloatOrNull()
+            if (s1 != null && s2 != null && s3 != null && s1 > 0f && s2 > 0f && s3 > 0f) {
+                return Triple(s1, s2, s3)
+            }
+        }
+
+        // Pattern 2: "50 m, 78 m, and 112 m ... are the sides of a triangle / triangular park"
+        val p2 = Regex(
+            """([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b)?\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b)?\s*(?:and|,)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b)?\s*(?:are\s+the\s+sides|sides\s+of\s+(?:a|the)?\s*triang\w*)""",
+            RegexOption.IGNORE_CASE
+        )
+        p2.find(text)?.let { m ->
+            val s1 = m.groupValues[1].toFloatOrNull()
+            val s2 = m.groupValues[2].toFloatOrNull()
+            val s3 = m.groupValues[3].toFloatOrNull()
+            if (s1 != null && s2 != null && s3 != null && s1 > 0f && s2 > 0f && s3 > 0f) {
+                return Triple(s1, s2, s3)
+            }
+        }
+
+        // Pattern 3: "triangle/triangular ... 50m, 78m and 112m"
+        val p3 = Regex(
+            """(?:triang\w*|heron)[^\d]*\b([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b)?\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m\b|cm\b|km\b|mm\b)?\s*(?:and|,)\s*([0-9]+(?:\.[0-9]+)?)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        p3.find(text)?.let { m ->
+            val s1 = m.groupValues[1].toFloatOrNull()
+            val s2 = m.groupValues[2].toFloatOrNull()
+            val s3 = m.groupValues[3].toFloatOrNull()
+            if (s1 != null && s2 != null && s3 != null && s1 > 0f && s2 > 0f && s3 > 0f) {
+                return Triple(s1, s2, s3)
+            }
+        }
+
+        return null
+    }
+
+    private fun extractInclinePlaneHeuristic(text: String, query: String): PhysicsDiagram.InclinePlane? {
+        val combined = "$query\n$text"
+
+        val hasIncline = combined.contains(
+            Regex("""\b(incline[ds]?|ramp|wedge|slope[ds]?|slides?\s+down|sliding\s+down|sliding\s+on\s+an\s+incline)\b""", RegexOption.IGNORE_CASE)
+        )
+        if (!hasIncline) return null
+
+        // 1. Incline angle (e.g. 30°, 30 degrees, inclined at 45)
+        val angleMatch = Regex("""(?:angle\s*(?:of)?|inclined\s*(?:at)?|slope\s*(?:of)?)\s*([0-9]+(?:\.[0-9]+)?)\s*(?:°|deg(?:rees?)?)\b""", RegexOption.IGNORE_CASE).find(combined)
+            ?: Regex("""\b([0-9]+(?:\.[0-9]+)?)\s*(?:°|deg(?:rees?)?)\b""", RegexOption.IGNORE_CASE).find(combined)
+        val angle = angleMatch?.groupValues?.get(1)?.toFloatOrNull() ?: 30f
+
+        // 2. Mass (e.g. 5 kg, 10 kg, 2.5 kg block)
+        val massMatch = Regex("""(?:mass|block\s*of|object\s*of|body\s*of)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:kg|kilograms?)\b""", RegexOption.IGNORE_CASE).find(combined)
+        val mass = massMatch?.groupValues?.get(1)?.toFloatOrNull() ?: 5f
+
+        // 3. Friction coefficient (e.g. friction 0.2, coefficient of friction of 0.25, μ = 0.2, mu_k = 0.3)
+        val frictionMatch = Regex("""(?:coefficient\s+of\s+(?:kinetic\s+|static\s+)?friction|friction\s+coeff(?:icient)?|friction|mu_?k?|μ)\s*(?:is|=|:|of)?\s*([0-9]*\.[0-9]+|[0-9]+)\b""", RegexOption.IGNORE_CASE).find(combined)
+        val frictionCoeff = frictionMatch?.groupValues?.get(1)?.toFloatOrNull() ?: 0.2f
+
+        // 4. Length of incline / distance
+        val lengthMatch = Regex("""(?:length|ramp|incline|slides?)\s*(?:of|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s)\b""", RegexOption.IGNORE_CASE).find(combined)
+        val length = lengthMatch?.groupValues?.get(1)?.toFloatOrNull() ?: 10f
+
+        // Calculate using physics formulas
+        val g = 9.8f
+        val rad = Math.toRadians(angle.toDouble()).toFloat()
+        val normalF = mass * g * cos(rad)
+        val parallelF = mass * g * sin(rad)
+        val frictionF = frictionCoeff * normalF
+        val accel = max(0f, g * (sin(rad) - frictionCoeff * cos(rad)))
+
+        return PhysicsDiagram.InclinePlane(
+            angleDegrees = angle,
+            mass = mass,
+            frictionCoeff = frictionCoeff,
+            length = length,
+            acceleration = accel,
+            normalForce = normalF,
+            gravityForce = mass * g,
+            parallelForce = parallelF,
+            frictionForce = frictionF
+        )
+    }
+
+    private fun extractGeometryHeuristic(text: String, query: String): PhysicsDiagram.Geometry? {
+        val combined = "$query\n$text"
+
+        val isGeometry = combined.contains(
+            Regex("""\b(triang\w*|triangle|rectangular\s+field|rectangle|rectangular|circular\s+field|circle|circular\s+park|circular|hectare|cultivat\w*|field\s+is|area\s+of\s+a\s+field|base\s+and\s+height|base\s+of\s+a\s+triang\w*|fencing\s+it|cost\s+of\s+fencing|cost\s+of\s+turfing|length\s+and\s+(?:breadth|width))\b""", RegexOption.IGNORE_CASE)
+        )
+        if (!isGeometry) return null
+
+        val shape = when {
+            combined.contains(Regex("""\b(circle|circular)\b""", RegexOption.IGNORE_CASE)) -> "CIRCLE"
+            combined.contains(Regex("""\b(rectang\w*|rectangle)\b""", RegexOption.IGNORE_CASE)) -> "RECTANGLE"
+            combined.contains(Regex("""\b(triang\w*|triangle)\b""", RegexOption.IGNORE_CASE)) -> "TRIANGLE"
+            else -> "TRIANGLE"
+        }
+
+        val unitMatch = Regex("""\b(cm\b|km\b|mm\b|m\b|met(?:er|re)s?)\b""", RegexOption.IGNORE_CASE).find(combined)
+        val unit = when (unitMatch?.groupValues?.get(1)?.lowercase()) {
+            "cm" -> "cm"
+            "km" -> "km"
+            "mm" -> "mm"
+            else -> "m"
+        }
+
+        // Priority 1 for Triangle: Heron's Formula (3 sides)
+        if (shape == "TRIANGLE") {
+            val sides = extractTriangleSides(combined)
+            if (sides != null) {
+                val sorted = listOf(sides.first, sides.second, sides.third).sorted()
+                val a = sorted[0]
+                val b = sorted[1]
+                val c = sorted[2] // longest side as base
+                val tri = PhysicsWorld2D.TriangleState(a, b, c)
+                return PhysicsDiagram.Geometry(
+                    shapeType = "TRIANGLE",
+                    subtype = "HERON",
+                    title = "Triangular Park (Heron's Formula)",
+                    base = c,
+                    height = tri.altitude,
+                    sideA = a,
+                    sideB = b,
+                    sideC = c,
+                    area = tri.area,
+                    perimeter = a + b + c,
+                    unit = unit,
+                    description = "Triangular Park: a=%.1f%s, b=%.1f%s, c=%.1f%s (Semi-perimeter: %.1f%s, Area: %.1f%s², Altitude: %.1f%s)".format(
+                        Locale.US, a, unit, b, unit, c, unit, tri.semiPerimeter, unit, tri.area, unit, tri.altitude, unit
+                    )
+                )
+            }
+        }
+
+        var cost: Float? = null
+        var rate: Float? = null
+
+        val rateMatch = Regex("""(?:at|rate\s*of)\s*[₹Rs\.]*\s*([0-9]+(?:\.[0-9]+)?)\s*(?:per|/)\s*(?:hectare|ha|m\^2|m²|sq\s*m|meter|metre|m\b)""", RegexOption.IGNORE_CASE).find(combined)
+        if (rateMatch != null) {
+            rate = rateMatch.groupValues[1].toFloatOrNull()
+        }
+
+        val costMatch = Regex("""(?:cost[^\d₹Rs]*at\s+[0-9]+(?:\.[0-9]+)?\s*per\s*(?:hectare|ha|m\^2|m²|sq\s*m|meter|m)\s*is\s*|cost[^\d₹Rs]*is\s*|total\s+cost\s*(?:is|=|:)\s*)[₹Rs\.]*\s*([0-9]+(?:\.[0-9]+)?)""", RegexOption.IGNORE_CASE).find(combined)
+            ?: Regex("""(?:is\s*)[₹Rs]\s*([0-9]+(?:\.[0-9]+)?)""", RegexOption.IGNORE_CASE).find(combined)
+            ?: Regex("""[₹Rs]\s*([0-9]+(?:\.[0-9]+)?)""").find(combined)
+            ?: Regex("""(?:cost\s+of\s+[a-z\s]+|cultivating[^\d]*is\s*)[₹Rs\.]*\s*([0-9]+(?:\.[0-9]+)?)\b""", RegexOption.IGNORE_CASE).find(combined)
+        if (costMatch != null) {
+            cost = costMatch.groupValues[1].toFloatOrNull()
+        }
+
+        var areaM2: Float? = null
+        if (cost != null && rate != null && rate > 0f) {
+            val isHectare = combined.contains(Regex("""hectare|ha\b""", RegexOption.IGNORE_CASE))
+            val isPerMeter = combined.contains(Regex("""per\s*(?:meter|metre|m\b)""", RegexOption.IGNORE_CASE))
+            if (!isPerMeter) {
+                val ha = cost / rate
+                areaM2 = if (isHectare) ha * 10000f else ha
+            }
+        }
+
+        when (shape) {
+            "RECTANGLE" -> {
+                val lengthMatch = Regex("""(?:length)\s*(?:is|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s|cm|km)?""", RegexOption.IGNORE_CASE).find(combined)
+                val directLength = lengthMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+                val widthMatch = Regex("""(?:breadth|width)\s*(?:is|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s|cm|km)?""", RegexOption.IGNORE_CASE).find(combined)
+                val directWidth = widthMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+                val finalL = directLength ?: 80f
+                val finalW = directWidth ?: 50f
+                val finalA = areaM2 ?: (finalL * finalW)
+                val finalP = 2f * (finalL + finalW)
+                val finalCost = cost ?: (if (rate != null) finalP * rate else null)
+
+                return PhysicsDiagram.Geometry(
+                    shapeType = "RECTANGLE",
+                    subtype = "RECTANGLE",
+                    title = "Rectangular Field & Perimeter",
+                    length = finalL,
+                    width = finalW,
+                    area = finalA,
+                    perimeter = finalP,
+                    cost = finalCost,
+                    rate = rate,
+                    unit = unit,
+                    description = "Rectangular Field (Length: ${finalL.toInt()}$unit, Breadth: ${finalW.toInt()}$unit, Perimeter: ${finalP.toInt()}$unit)"
+                )
+            }
+            "CIRCLE" -> {
+                val radiusMatch = Regex("""(?:radius)\s*(?:is|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s|cm|km)?""", RegexOption.IGNORE_CASE).find(combined)
+                val directRadius = radiusMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+                val diameterMatch = Regex("""(?:diameter)\s*(?:is|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s|cm|km)?""", RegexOption.IGNORE_CASE).find(combined)
+                val directDiameter = diameterMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+                val finalR = directRadius ?: (directDiameter?.div(2f)) ?: 28f
+                val finalA = areaM2 ?: (Math.PI.toFloat() * finalR * finalR)
+                val finalCircumference = 2f * Math.PI.toFloat() * finalR
+                val finalCost = cost ?: (if (rate != null) finalA * rate else null)
+
+                return PhysicsDiagram.Geometry(
+                    shapeType = "CIRCLE",
+                    subtype = "CIRCLE",
+                    title = "Circular Park & Area",
+                    radius = finalR,
+                    area = finalA,
+                    perimeter = finalCircumference,
+                    cost = finalCost,
+                    rate = rate,
+                    unit = unit,
+                    description = "Circular Park (Radius: ${finalR.toInt()}$unit, Circumference: ${finalCircumference.toInt()}$unit)"
+                )
+            }
+            else -> { // TRIANGLE
+                val baseMatch = Regex("""(?:base)\s*(?:is|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s|cm|km)?""", RegexOption.IGNORE_CASE).find(combined)
+                val directBase = baseMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+                val heightMatch = Regex("""(?:height|altitude)\s*(?:is|=|:)?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:m|met(?:er|re)s|cm|km)?""", RegexOption.IGNORE_CASE).find(combined)
+                val directHeight = heightMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+                val ratioMatch = Regex("""base[^\d]*(\d+(?:\.\d+)?)\s*times\s*(?:its)?\s*(?:height|altitude)""", RegexOption.IGNORE_CASE).find(combined)
+                    ?: Regex("""(\d+(?:\.\d+)?)\s*times\s*(?:its)?\s*(?:height|altitude)""", RegexOption.IGNORE_CASE).find(combined)
+                val ratio = ratioMatch?.groupValues?.get(1)?.toFloatOrNull() ?: 3f
+
+                var finalBase = directBase
+                var finalHeight = directHeight
+
+                if (areaM2 != null) {
+                    if (finalHeight == null && finalBase == null) {
+                        finalHeight = sqrt((2f * areaM2) / ratio)
+                        finalBase = finalHeight * ratio
+                    } else if (finalHeight != null && finalBase == null) {
+                        finalBase = (2f * areaM2) / finalHeight
+                    } else if (finalBase != null && finalHeight == null) {
+                        finalHeight = (2f * areaM2) / finalBase
+                    }
+                } else if (finalBase != null && finalHeight != null) {
+                    areaM2 = 0.5f * finalBase * finalHeight
+                }
+
+                if (finalBase == null && finalHeight == null && areaM2 == null && cost == null) {
+                    return null
+                }
+
+                val isAgri = (cost != null && rate != null) || combined.contains(Regex("""hectare|cultivat|plough|crop|cost""", RegexOption.IGNORE_CASE))
+                return PhysicsDiagram.Geometry(
+                    shapeType = "TRIANGLE",
+                    subtype = if (isAgri) "AGRICULTURAL" else "BASE_HEIGHT",
+                    title = if (isAgri) "Triangular Field" else "Triangle (Base & Height)",
+                    base = finalBase ?: (if (isAgri) 900f else 20f),
+                    height = finalHeight ?: (if (isAgri) 300f else 15f),
+                    area = areaM2 ?: (if (isAgri) 135000f else 150f),
+                    cost = cost,
+                    rate = rate,
+                    unit = unit,
+                    description = if (isAgri) {
+                        "Triangular Agricultural Field (Base: ${finalBase?.toInt() ?: 900}$unit, Height: ${finalHeight?.toInt() ?: 300}$unit)"
+                    } else {
+                        "Triangle (Base: ${finalBase?.toInt() ?: 20}$unit, Height: ${finalHeight?.toInt() ?: 15}$unit)"
+                    }
+                )
+            }
+        }
+    }
+
+    private fun extractCustomSimulation(text: String, query: String): PhysicsDiagram.CustomSimulation? {
+        val patterns = listOf(
+            Regex("""```(?:simulation|sim)\s*[\r\n]+([\s\S]*?)```""", RegexOption.IGNORE_CASE),
+            Regex("""\[SIMULATION(?::CODE)?\]([\s\S]*?)\[/SIMULATION(?::CODE)?\]""", RegexOption.IGNORE_CASE),
+            Regex("""```html\s*[\r\n]+([\s\S]*?)```""", RegexOption.IGNORE_CASE),
+            Regex("""```(?:javascript|js)\s*[\r\n]+([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+        )
+
+        var rawCode: String? = null
+        for (pattern in patterns) {
+            val match = pattern.find(text)
+            if (match != null) {
+                val candidate = match.groupValues[1].trim()
+                if (pattern == patterns[2] || pattern == patterns[3]) {
+                    if (candidate.contains(Regex("""<canvas|<svg|<script|getContext""", RegexOption.IGNORE_CASE))) {
+                        rawCode = candidate
+                        break
+                    }
+                } else if (candidate.isNotEmpty()) {
+                    rawCode = candidate
+                    break
+                }
+            }
+        }
+
+        // Fallback: If no markdown fence was used, detect direct HTML canvas/script content
+        if (rawCode.isNullOrBlank()) {
+            val canvasIdx = text.indexOf("<canvas", ignoreCase = true)
+            val scriptIdx = text.indexOf("<script", ignoreCase = true)
+            val docIdx = text.indexOf("<!DOCTYPE", ignoreCase = true)
+            val htmlIdx = text.indexOf("<html", ignoreCase = true)
+            val firstTag = listOf(canvasIdx, scriptIdx, docIdx, htmlIdx).filter { it >= 0 }.minOrNull()
+            if (firstTag != null) {
+                val candidate = text.substring(firstTag).trim()
+                if (candidate.contains("getContext", ignoreCase = true) || candidate.contains("<canvas", ignoreCase = true)) {
+                    rawCode = candidate
+                }
+            }
+        }
+
+        if (rawCode.isNullOrBlank()) return null
+
+        val wrappedHtml = wrapSimulationHtml(rawCode)
+        val title = generateSimulationTitle(query)
+
+        return PhysicsDiagram.CustomSimulation(
+            htmlCode = wrappedHtml,
+            title = title
+        )
+    }
+
+    private fun sanitizeSimulationCode(raw: String): String {
+        var clean = raw
+
+        // 1. Remove stray backtick syntax errors (e.g. `ctx.`;`, `ctx.`;\n`, `; ```;`)
+        clean = clean.replace(Regex("""ctx\.\s*`+;?"""), "")
+        clean = clean.replace(Regex("""\bctx\s*\.\s*`+\s*;?"""), "")
+        clean = clean.replace(Regex("""(?<=[;{}])\s*`+\s*;?"""), "")
+        clean = clean.replace(Regex("""`+\s*;"""), ";")
+
+        // 2. Fix non-ASCII tokens on ctx (e.g., `ctx.笔.lineWidth` -> `ctx.lineWidth`, `ctx.笔` -> `ctx`)
+        clean = clean.replace(Regex("""ctx\.[^\x00-\x7FA-Za-z0-9_\$]+\."""), "ctx.")
+        clean = clean.replace(Regex("""ctx\.[^\x00-\x7FA-Za-z0-9_\$]+"""), "ctx")
+
+        // 3. Fix hallucinated assignments like `ctx.linea = ctx.beginPath();` -> `ctx.beginPath();`
+        clean = clean.replace(Regex("""ctx\.[a-zA-Z0-9_]+\s*=\s*(ctx\.[a-zA-Z0-9_]+\([^)]*\);?)"""), "$1")
+
+        // 4. Fix invalid CSS border / dimension decimals (e.g. `1px.5px` -> `2px`, `cyan.50` -> `cyan`)
+        clean = clean.replace(Regex("""\b(\d+)px\.\d+px\b"""), "$1px")
+        clean = clean.replace(Regex("""\b([a-zA-Z]+)\.\d+\b"""), "$1")
+
+        // 5. Fix invalid hex color strings like `#Epsilon00` or `#Alpha...` -> `#00E5FF` (cyan)
+        clean = clean.replace(Regex("""#(?!([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b)[a-zA-Z0-9_]{3,12}""")) {
+            "#00E5FF"
+        }
+
+        return clean
+    }
+
+    private fun wrapSimulationHtml(raw: String): String {
+        val sanitized = sanitizeSimulationCode(raw.trim())
+        val hasHtmlDoc = sanitized.contains(Regex("""<!DOCTYPE\s+html|<html""", RegexOption.IGNORE_CASE))
+
+        val headInjection = """
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+                html, body {
+                    width: 100%;
+                    height: 100%;
+                    overflow: hidden;
+                    background-color: #12131A !important;
+                    color: #E2E2EA;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+                }
+                #simContainer, #container, body {
+                    position: relative;
+                    width: 100%;
+                    height: 100%;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                }
+                canvas {
+                    display: block !important;
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    height: 100% !important;
+                    max-height: 100% !important;
+                    object-fit: contain;
+                    background-color: #12131A !important;
+                }
+                h1, h2, h3 { font-size: 13px !important; color: #A1FF7B !important; text-align: center; margin: 2px 0 !important; }
+                p { font-size: 11px !important; color: #94A3B8 !important; text-align: center; margin: 1px 0 !important; }
+            </style>
+            <script>
+                // Catch any uncaught JS errors so the canvas execution doesn't halt
+                window.onerror = function(msg, url, line, col, err) {
+                    console.warn("Caught sim JS error [line " + line + "]: " + msg);
+                    return true;
+                };
+            </script>
+        """.trimIndent()
+
+        if (hasHtmlDoc) {
+            return if (sanitized.contains("<head>", ignoreCase = true)) {
+                sanitized.replace(Regex("""<head>""", RegexOption.IGNORE_CASE), "<head>\n$headInjection")
+            } else if (sanitized.contains("<html>", ignoreCase = true)) {
+                sanitized.replace(Regex("""<html>""", RegexOption.IGNORE_CASE), "<html>\n<head>\n$headInjection\n</head>")
+            } else {
+                "<!DOCTYPE html><html><head>$headInjection</head><body>$sanitized</body></html>"
+            }
+        }
+
+        val hasHtmlTags = sanitized.contains(Regex("""<[a-z]+[^>]*>""", RegexOption.IGNORE_CASE))
+        val bodyContent = if (!hasHtmlTags) {
+            """
+            <canvas id="simCanvas" width="360" height="240"></canvas>
+            <script>
+            $sanitized
+            </script>
+            """.trimIndent()
+        } else {
+            sanitized
+        }
+
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                $headInjection
+            </head>
+            <body>
+                <div id="simContainer">
+                    $bodyContent
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun generateSimulationTitle(query: String): String {
+        val q = query.trim()
+        if (q.isBlank()) return "Query Simulation"
+        val cleaned = q.replace(Regex("""^(?:solve|calculate|find|what is|how to find)\s+""", RegexOption.IGNORE_CASE), "")
+        return if (cleaned.length > 35) {
+            cleaned.take(32) + "..."
+        } else {
+            cleaned.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+        }
+    }
 }
+

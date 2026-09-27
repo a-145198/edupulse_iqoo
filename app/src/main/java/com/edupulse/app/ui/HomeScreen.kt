@@ -14,6 +14,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -97,7 +98,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
             onLanguageSelected = { viewModel.onLanguageSelected(it) },
             onSpeakMessage = { id, text -> viewModel.onSpeakMessage(id, text) },
             onStopSpeaking = { viewModel.onStopSpeaking() },
-            onOpenHistory = { viewModel.onToggleHistory(true) }
+            onOpenHistory = { viewModel.onToggleHistory(true) },
+            onRequestSimulation = { assistantMsgId, query -> viewModel.requestSimulationForMessage(assistantMsgId, query) }
         )
     }
 
@@ -232,7 +234,8 @@ private fun ChatScreen(
     onLanguageSelected: (AppLanguage) -> Unit,
     onSpeakMessage: (String, String) -> Unit,
     onStopSpeaking: () -> Unit,
-    onOpenHistory: () -> Unit
+    onOpenHistory: () -> Unit,
+    onRequestSimulation: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -630,6 +633,37 @@ private fun ChatScreen(
                                             }
 
                                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                                            // OKF Grounding Proof Badge — visible accountability for judges
+                                            if (msg.okfNode != null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(bottom = 8.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "🧠 OKF Grounded",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = "· ${msg.okfNode}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
+                                                            maxLines = 1,
+                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
 
                                             if (msg.diagram != null) {
                                                 Spacer(modifier = Modifier.height(8.dp))

@@ -33,6 +33,19 @@ sealed class PhysicsDiagram {
         val timeOfFlight: String? = null
     ) : PhysicsDiagram()
 
+    // ── Physics: Dynamic Inclined Plane (Ramp, Wedge, Sliding Block with Friction) ──
+    data class InclinePlane(
+        val angleDegrees: Float = 30f,
+        val mass: Float = 5f,
+        val frictionCoeff: Float = 0.2f,
+        val length: Float = 10f,
+        val acceleration: Float = 3.24f,
+        val normalForce: Float = 42.4f,
+        val gravityForce: Float = 49.0f,
+        val parallelForce: Float = 24.5f,
+        val frictionForce: Float = 8.5f
+    ) : PhysicsDiagram()
+
     // ── Mathematics: Interactive Function Grapher ──
     data class MathFunction(
         val equation: String,
@@ -117,5 +130,44 @@ sealed class PhysicsDiagram {
     data class EcosystemPyramid(
         val ecosystemName: String = "Terrestrial Food Chain",
         val primaryEnergy: Float = 10000f // Joules
+    ) : PhysicsDiagram()
+
+    // ── Mathematics: Geometric Shape & Mensuration (Fields, Triangles, Polygons) ──
+    data class Geometry(
+        val shapeType: String = "TRIANGLE", // "TRIANGLE", "RECTANGLE", "CIRCLE", "FIELD"
+        val title: String = "Geometric Field",
+        val base: Float? = null,
+        val height: Float? = null,
+        val sideA: Float? = null,
+        val sideB: Float? = null,
+        val sideC: Float? = null,
+        val length: Float? = null,
+        val width: Float? = null,
+        val radius: Float? = null,
+        val area: Float? = null,
+        val perimeter: Float? = null,
+        val cost: Float? = null,
+        val rate: Float? = null,
+        val unit: String = "m",
+        val subtype: String = "STANDARD", // "HERON", "BASE_HEIGHT", "AGRICULTURAL", "RECTANGLE", "CIRCLE"
+        val description: String = ""
+    ) : PhysicsDiagram()
+
+    // ── Mathematics: Statistics & Data Distribution (Mean, Median, Mode, Frequency Histogram) ──
+    data class Statistical(
+        val title: String = "Statistics: Mean, Median & Mode",
+        val dataPoints: List<Float> = emptyList(),
+        val mean: Float = 0f,
+        val median: Float = 0f,
+        val mode: Float = 0f,
+        val minVal: Float = 0f,
+        val maxVal: Float = 0f,
+        val frequencyMap: Map<Float, Int> = emptyMap()
+    ) : PhysicsDiagram()
+
+    // ── Dynamic LLM-Generated Custom Simulation (HTML5 Canvas / SVG / JS) ──
+    data class CustomSimulation(
+        val htmlCode: String,
+        val title: String = "Interactive Simulation"
     ) : PhysicsDiagram()
 }

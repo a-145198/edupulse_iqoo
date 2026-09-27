@@ -46,13 +46,15 @@ object GemmaEngine {
             "Calculation / Explanation:\n" +
             "Final Answer:\n" +
             "\n" +
-            "Step 3: If this problem involves physics (motion, kinematics, forces, projectile, or mechanics), you MUST conclude your response with a structured simulation descriptor at the very end in one of these formats:\n" +
-            "- 1D Motion / Kinematics (acceleration, braking, deceleration, free fall, constant speed):\n" +
-            "[DIAGRAM:KINEMATICS | mass=... | u=... | v=... | a=... | F=... | s=... | t=...]\n" +
-            "- 2D Parabolic Projectile Motion (launch angle, velocity, range, height):\n" +
-            "[DIAGRAM:PROJECTILE | velocity=... | angle=... | range=... | height=... | time=...]\n" +
-            "- Force Balance / Equilibrium (normal, gravity, friction, applied):\n" +
-            "[DIAGRAM:FREE_BODY | mass=... | normal=... | gravity=... | applied=... | friction=... | net=...]"
+            "Step 3: Conclude with clean explanation and optional diagram descriptor tag:\n" +
+            "If relevant, you may include an exact diagram tag with calculated numbers (do not use ellipses '...'):\n" +
+            "[DIAGRAM:GEOMETRY | shape=TRIANGLE | a=50 | b=78 | c=112]\n" +
+            "[DIAGRAM:KINEMATICS | u=25 | v=0 | a=-5 | t=5 | s=62.5]\n" +
+            "[DIAGRAM:INCLINE | angle=30 | mass=10 | friction=0.2]\n" +
+            "[DIAGRAM:PENDULUM | length=1.0 | gravity=9.8]\n" +
+            "[DIAGRAM:CIRCUIT | voltage=12 | resistance=4]\n" +
+            "[DIAGRAM:PROJECTILE | velocity=20 | angle=45]\n" +
+            "[DIAGRAM:FREE_BODY | mass=10 | normal=98 | gravity=98 | applied=50 | friction=20 | net=30]"
     }
 
     private var engine: Engine? = null

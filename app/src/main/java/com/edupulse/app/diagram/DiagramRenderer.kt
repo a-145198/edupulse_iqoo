@@ -7,6 +7,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -48,8 +52,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import android.annotation.SuppressLint
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,12 +80,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.edupulse.app.physics.PhysicsWorld2D
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
+import kotlin.math.*
 
 /** Extracts the first signed decimal from strings like "−2.500 m/s²", "10 m/s", "12.5 N". */
 private fun parseSignedFloat(input: String?): Float? {
@@ -90,16 +98,15 @@ fun DiagramCard(
     diagram: PhysicsDiagram,
     modifier: Modifier = Modifier
 ) {
-    var activeTab by remember(diagram.javaClass) { mutableIntStateOf(0) } // 0: Motion Track, 1: Free-Body Forces
+    var activeTab by remember(diagram) { mutableIntStateOf(0) } // 0: Motion Track, 1: Free-Body Forces
     val scope = rememberCoroutineScope()
-    val animProgress = remember(diagram.javaClass) { Animatable(0f) }
-    var isSimulating by remember(diagram.javaClass) { mutableStateOf(false) }
-    var playbackSpeed by remember(diagram.javaClass) { mutableFloatStateOf(1.0f) }
-    var isLooping by remember(diagram.javaClass) { mutableStateOf(true) }
-    var animationJob by remember(diagram.javaClass) { mutableStateOf<Job?>(null) }
+    val animProgress = remember(diagram) { Animatable(0f) }
+    var isSimulating by remember(diagram) { mutableStateOf(true) }
+    var playbackSpeed by remember(diagram) { mutableFloatStateOf(1.0f) }
+    var isLooping by remember(diagram) { mutableStateOf(true) }
 
     // Interactive "What-If?" Sandbox State
-    var showSandbox by remember(diagram.javaClass) { mutableStateOf(false) }
+    var showSandbox by remember(diagram) { mutableStateOf(false) }
 
     val isDecel = remember(diagram) {
         when (diagram) {
@@ -223,58 +230,43 @@ fun DiagramCard(
     fun stopAnimation() {
         Log.d("EduPulseSim", "stopAnimation called")
         isSimulating = false
-        animationJob?.cancel()
-        animationJob = null
     }
 
     fun startAnimation() {
         Log.d("EduPulseSim", "startAnimation called: currentT=$currentT, speed=$playbackSpeed, looping=$isLooping")
-        animationJob?.cancel()
         isSimulating = true
-        animationJob = scope.launch {
-            try {
-                if (animProgress.value >= 0.98f) animProgress.snapTo(0f)
-                while (isActive && isSimulating) {
-                    val remaining = (1f - animProgress.value).coerceAtLeast(0.01f)
-                    val baseDurationMs = (currentT * 1000f).coerceIn(1200f, 6000f)
-                    val animDuration = ((baseDurationMs / playbackSpeed) * remaining).toInt().coerceAtLeast(50)
-                    animProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = animDuration, easing = LinearEasing)
-                    )
-                    if (!isLooping || !isSimulating) break
-                    delay(750)
-                    animProgress.snapTo(0f)
-                }
-            } finally {
-                if (animationJob == coroutineContext[Job]) {
-                    animationJob = null
-                    isSimulating = false
-                }
-            }
-        }
     }
 
     fun toggleSimulation() {
-        Log.d("EduPulseSim", "toggleSimulation: currently simulating=$isSimulating")
-        if (isSimulating) {
-            stopAnimation()
-        } else {
-            startAnimation()
-        }
+        isSimulating = !isSimulating
+        Log.d("EduPulseSim", "toggleSimulation: new state isSimulating=$isSimulating")
     }
 
     fun resetSimulation() {
         Log.d("EduPulseSim", "resetSimulation called")
-        stopAnimation()
+        isSimulating = false
         scope.launch {
             animProgress.snapTo(0f)
         }
     }
 
-    // Auto-start dynamic simulation when diagram first appears
-    LaunchedEffect(diagram.javaClass) {
-        startAnimation()
+    // Auto-running, continuously dynamic simulation loop
+    LaunchedEffect(isSimulating, isLooping, currentT, playbackSpeed, diagram) {
+        if (isSimulating) {
+            if (animProgress.value >= 0.98f) animProgress.snapTo(0f)
+            while (isActive && isSimulating) {
+                val remaining = (1f - animProgress.value).coerceAtLeast(0.01f)
+                val baseDurationMs = (currentT * 1000f).coerceIn(1200f, 6000f)
+                val animDuration = ((baseDurationMs / playbackSpeed) * remaining).toInt().coerceAtLeast(50)
+                animProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = animDuration, easing = LinearEasing)
+                )
+                if (!isLooping || !isSimulating) break
+                delay(750)
+                animProgress.snapTo(0f)
+            }
+        }
     }
 
     Card(
@@ -306,6 +298,10 @@ fun DiagramCard(
                     is PhysicsDiagram.ChemistryReaction -> "⚗️" to "Chemistry: Reaction Stoichiometry"
                     is PhysicsDiagram.BiologyCell -> "🔬" to "Biology: Cell Structure & Organelles"
                     is PhysicsDiagram.EcosystemPyramid -> "🌲" to "Biology: Trophic Energy Pyramid"
+                    is PhysicsDiagram.InclinePlane -> "📐" to "Physics: Dynamic Inclined Plane & Friction"
+                    is PhysicsDiagram.Geometry -> "📐" to "Mathematics: ${diagram.title}"
+                    is PhysicsDiagram.Statistical -> "📊" to "Mathematics: ${diagram.title}"
+                    is PhysicsDiagram.CustomSimulation -> "⚡" to "Simulation: ${diagram.title}"
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -480,6 +476,18 @@ fun DiagramCard(
                 }
                 is PhysicsDiagram.EcosystemPyramid -> {
                     EcosystemPyramidCanvas(diagram = diagram)
+                }
+                is PhysicsDiagram.InclinePlane -> {
+                    InclinePlaneCanvas(diagram = diagram)
+                }
+                is PhysicsDiagram.Geometry -> {
+                    GeometryCanvas(diagram = diagram)
+                }
+                is PhysicsDiagram.Statistical -> {
+                    StatisticalCanvas(diagram = diagram)
+                }
+                is PhysicsDiagram.CustomSimulation -> {
+                    CustomSimulationWebView(diagram = diagram)
                 }
             }
 
@@ -863,8 +871,44 @@ fun DiagramCard(
                     }
                     is PhysicsDiagram.EcosystemPyramid -> {
                         ParamChip("Ecosystem", diagram.ecosystemName, Color(0xFF2E7D32))
-                        ParamChip("Primary Energy", "${diagram.primaryEnergy.toInt()} J", Color(0xFFD84315))
                         ParamChip("Rule", "10% Energy Transfer", Color(0xFF7B1FA2))
+                    }
+                    is PhysicsDiagram.InclinePlane -> {
+                        ParamChip("Angle (θ)", "%.0f°".format(Locale.US, diagram.angleDegrees), Color(0xFF1565C0))
+                        ParamChip("Mass (m)", "%.1f kg".format(Locale.US, diagram.mass), Color(0xFF2E7D32))
+                        ParamChip("Friction (μ)", "%.2f".format(Locale.US, diagram.frictionCoeff), Color(0xFFD84315))
+                        ParamChip("Accel (a)", "%.2f m/s²".format(Locale.US, diagram.acceleration), Color(0xFF7B1FA2))
+                    }
+                    is PhysicsDiagram.Geometry -> {
+                        ParamChip("Shape", diagram.shapeType, Color(0xFF1565C0))
+                        diagram.sideA?.let { ParamChip("Side a", "${it.toInt()} ${diagram.unit}", Color(0xFF2E7D32)) }
+                        diagram.sideB?.let { ParamChip("Side b", "${it.toInt()} ${diagram.unit}", Color(0xFF00796B)) }
+                        diagram.sideC?.let { ParamChip("Side c (Base)", "${it.toInt()} ${diagram.unit}", Color(0xFF1565C0)) }
+                        diagram.base?.let { if (diagram.sideC == null) ParamChip("Base (b)", "${it.toInt()} ${diagram.unit}", Color(0xFF2E7D32)) }
+                        diagram.height?.let { ParamChip(if (diagram.sideC != null) "Altitude (h)" else "Height (h)", "${it.toInt()} ${diagram.unit}", Color(0xFF7B1FA2)) }
+                        diagram.length?.let { ParamChip("Length (l)", "${it.toInt()} ${diagram.unit}", Color(0xFF2E7D32)) }
+                        diagram.width?.let { ParamChip("Width (w)", "${it.toInt()} ${diagram.unit}", Color(0xFF7B1FA2)) }
+                        diagram.radius?.let { ParamChip("Radius (r)", "${it.toInt()} ${diagram.unit}", Color(0xFF1976D2)) }
+                        diagram.area?.let {
+                            if (diagram.cost != null || diagram.rate != null || it >= 10000f) {
+                                ParamChip("Area", String.format(Locale.US, "%,.0f %s² (%.1f ha)", it, diagram.unit, it / 10000f), Color(0xFFD84315))
+                            } else {
+                                ParamChip("Area", String.format(Locale.US, "%,.0f %s²", it, diagram.unit), Color(0xFFD84315))
+                            }
+                        }
+                        diagram.rate?.let { ParamChip("Rate", "₹${it.toInt()}/ha", Color(0xFF00796B)) }
+                        diagram.cost?.let { ParamChip("Cost", "₹${it.toInt()}", Color(0xFFC2185B)) }
+                    }
+                    is PhysicsDiagram.Statistical -> {
+                        ParamChip("N", "${diagram.dataPoints.size} values", Color(0xFF1565C0))
+                        ParamChip("Mean (x̄)", String.format(Locale.US, "%.2f", diagram.mean), Color(0xFF2E7D32))
+                        ParamChip("Median", String.format(Locale.US, "%.2f", diagram.median), Color(0xFF7B1FA2))
+                        ParamChip("Mode", String.format(Locale.US, "%.2f", diagram.mode), Color(0xFFD84315))
+                        ParamChip("Range", "${diagram.minVal.toInt()} – ${diagram.maxVal.toInt()}", Color(0xFF00796B))
+                    }
+                    is PhysicsDiagram.CustomSimulation -> {
+                        ParamChip("Dynamic Simulation", diagram.title, Color(0xFF2E7D32))
+                        ParamChip("Interactive", "Query-Specific Model", Color(0xFF1565C0))
                     }
                 }
             }
@@ -1584,79 +1628,64 @@ private fun ProjectileCanvas(
     val baseV0 = parseSignedFloat(diagram.velocity) ?: 20f
 
     // Interactive mutable state for real-time comparison (e.g. 30° vs 60°)
-    var currentAngle by remember(diagram.javaClass) { mutableFloatStateOf(baseAngleDeg) }
-    var currentV0 by remember(diagram.javaClass) { mutableFloatStateOf(baseV0) }
-    var isFlying by remember(diagram.javaClass) { mutableStateOf(false) }
-    var isLooping by remember(diagram.javaClass) { mutableStateOf(false) }
-    var animationJob by remember { mutableStateOf<Job?>(null) }
-    val projProgress = remember(diagram.javaClass) { Animatable(0f) }
+    var currentAngle by remember(diagram) { mutableFloatStateOf(baseAngleDeg) }
+    var currentV0 by remember(diagram) { mutableFloatStateOf(baseV0) }
+    var isFlying by remember(diagram) { mutableStateOf(true) }
+    var isLooping by remember(diagram) { mutableStateOf(true) }
+    val projProgress = remember(diagram) { Animatable(0f) }
 
-    // Dynamic physics recalculations
-    val g = 9.8f
-    val angleRad = (currentAngle * PI / 180.0).toFloat()
-    val sinA = sin(angleRad)
-    val dynFlight = ((2f * currentV0 * sinA) / g).coerceAtLeast(0.5f)
-    val dynHMax = ((currentV0 * currentV0 * sinA * sinA) / (2f * g)).coerceAtLeast(0.5f)
-    val dynRange = ((currentV0 * currentV0 * sin(2f * angleRad)) / g).coerceAtLeast(1f)
+    // Dynamic analytical physics recalculations using PhysicsWorld2D
+    val projState = remember(currentV0, currentAngle) {
+        PhysicsWorld2D.ProjectileState(initialSpeed = currentV0, angleDeg = currentAngle)
+    }
+    val dynFlight = projState.timeOfFlight.coerceAtLeast(0.5f)
+    val dynHMax = projState.maxHeight.coerceAtLeast(0.5f)
+    val dynRange = projState.range.coerceAtLeast(1f)
+    val angleRad = projState.angleRad
 
     fun launchProjectile(newAngle: Float = currentAngle, newV0: Float = currentV0, restartFromZero: Boolean = true) {
         Log.d("EduPulseSim", "launchProjectile: angle=$newAngle, v0=$newV0, restartFromZero=$restartFromZero")
         currentAngle = newAngle
         currentV0 = newV0
-        animationJob?.cancel()
-        isFlying = true
-        animationJob = scope.launch {
-            try {
-                if (restartFromZero || projProgress.value >= 0.98f) {
-                    projProgress.snapTo(0f)
-                }
-                while (isActive && isFlying) {
-                    val aRad = (currentAngle * PI / 180.0).toFloat()
-                    val sA = sin(aRad)
-                    val flightSec = ((2f * currentV0 * sA) / 9.8f).coerceAtLeast(0.5f)
-                    val durationMs = (flightSec * 900f).coerceIn(1000f, 5000f).toInt()
-                    val remaining = (1f - projProgress.value).coerceAtLeast(0.01f)
-                    val animTime = (durationMs * remaining).toInt().coerceAtLeast(50)
-                    projProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = animTime, easing = FastOutSlowInEasing)
-                    )
-                    if (!isLooping || !isFlying) break
-                    kotlinx.coroutines.delay(600)
-                    projProgress.snapTo(0f)
-                }
-            } finally {
-                if (animationJob == coroutineContext[Job]) {
-                    animationJob = null
-                    isFlying = false
-                }
-            }
+        if (restartFromZero) {
+            scope.launch { projProgress.snapTo(0f) }
         }
+        isFlying = true
     }
 
     fun toggleFlight() {
+        isFlying = !isFlying
         Log.d("EduPulseSim", "toggleFlight: currently isFlying=$isFlying")
-        if (isFlying) {
-            isFlying = false
-            animationJob?.cancel()
-            animationJob = null
-        } else {
-            launchProjectile(restartFromZero = projProgress.value >= 0.98f)
-        }
     }
 
     fun resetFlight() {
         Log.d("EduPulseSim", "resetFlight called")
         isFlying = false
-        animationJob?.cancel()
-        animationJob = null
         scope.launch {
             projProgress.snapTo(0f)
         }
     }
 
-    LaunchedEffect(diagram.javaClass) {
-        launchProjectile()
+    // Auto-running, continuously dynamic projectile simulation loop
+    LaunchedEffect(isFlying, isLooping, currentAngle, currentV0, diagram) {
+        if (isFlying) {
+            if (projProgress.value >= 0.98f) projProgress.snapTo(0f)
+            while (isActive && isFlying) {
+                val aRad = (currentAngle * PI / 180.0).toFloat()
+                val sA = sin(aRad)
+                val flightSec = ((2f * currentV0 * sA) / 9.8f).coerceAtLeast(0.5f)
+                val durationMs = (flightSec * 900f).coerceIn(1000f, 5000f).toInt()
+                val remaining = (1f - projProgress.value).coerceAtLeast(0.01f)
+                val animTime = (durationMs * remaining).toInt().coerceAtLeast(50)
+                projProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = animTime, easing = FastOutSlowInEasing)
+                )
+                if (!isLooping || !isFlying) break
+                kotlinx.coroutines.delay(600)
+                projProgress.snapTo(0f)
+            }
+        }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -1672,13 +1701,19 @@ private fun ProjectileCanvas(
         ) {
             val groundY = size.height * 0.82f
             val startX  = 44.dp.toPx()
-            val endX    = size.width - 44.dp.toPx()
-            val trackW  = endX - startX
+            val totalTrackW = size.width - 88.dp.toPx()
 
-            val apexX = startX + trackW / 2f
-            val canvasHeightAvail = groundY - 10.dp.toPx()
-            val refH = (currentV0 * currentV0) / (2f * 9.8f)
-            val hFraction = (dynHMax / refH.coerceAtLeast(1f)).coerceIn(0.1f, 0.95f)
+            // Physical dynamic scaling:
+            // When velocity increases (e.g. 10 -> 20 -> 35 m/s), landing point endX moves farther right!
+            // When angle/velocity increases, apex rises up towards top of canvas!
+            val maxDisplayRange = maxOf(dynRange * 1.25f, 60f)
+            val rangeFraction = (dynRange / maxDisplayRange).coerceIn(0.20f, 0.96f)
+            val endX    = startX + totalTrackW * rangeFraction
+            val apexX = startX + (endX - startX) / 2f
+
+            val canvasHeightAvail = groundY - 14.dp.toPx()
+            val maxDisplayH = maxOf(dynHMax * 1.35f, 15f)
+            val hFraction = (dynHMax / maxDisplayH).coerceIn(0.18f, 0.92f)
             val apexY = groundY - canvasHeightAvail * hFraction
 
             // Ground line
@@ -1688,6 +1723,26 @@ private fun ProjectileCanvas(
                 end = Offset(size.width - 20.dp.toPx(), groundY),
                 strokeWidth = 2.dp.toPx()
             )
+
+            // Ground physical distance tick marks (e.g. 10m, 20m, 50m)
+            val tickStep = when {
+                maxDisplayRange >= 100f -> 25f
+                maxDisplayRange >= 50f -> 15f
+                else -> 10f
+            }
+            var tm = tickStep
+            while (tm < maxDisplayRange) {
+                val tx = startX + totalTrackW * (tm / maxDisplayRange)
+                if (tx < size.width - 24.dp.toPx()) {
+                    drawLine(
+                        color = outlineColor.copy(alpha = 0.35f),
+                        start = Offset(tx, groundY - 2.dp.toPx()),
+                        end = Offset(tx, groundY + 4.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+                tm += tickStep
+            }
 
             // Dashed parabolic trajectory
             val path = Path().apply {
@@ -1703,8 +1758,8 @@ private fun ProjectileCanvas(
                 )
             )
 
-            // Launch vector arrow — direction from actual angle
-            val arrowLen = 44.dp.toPx()
+            // Launch vector arrow — direction from angle, length scales with velocity magnitude
+            val arrowLen = (20f + (currentV0 / 40f) * 35f).coerceIn(24f, 65f).dp.toPx()
             drawArrow(
                 color = Color(0xFF2E7D32),
                 start = Offset(startX, groundY),
@@ -2054,7 +2109,21 @@ private fun MathGraphCanvas(
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outline
     var rangeX by remember(diagram) { mutableFloatStateOf(6f) }
-    var probeX by remember(diagram) { mutableFloatStateOf(0f) }
+    var isUserDragging by remember { mutableStateOf(false) }
+    var manualProbeX by remember(diagram) { mutableFloatStateOf(0f) }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "GraphProbe")
+    val autoProbeX by infiniteTransition.animateFloat(
+        initialValue = -rangeX * 0.70f,
+        targetValue = rangeX * 0.70f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "AutoProbeX"
+    )
+
+    val probeX = if (isUserDragging) manualProbeX else autoProbeX
 
     fun f(x: Float): Float {
         return when (diagram.funcType) {
@@ -2079,15 +2148,17 @@ private fun MathGraphCanvas(
                 .pointerInput(rangeX) {
                     detectDragGestures(
                         onDragStart = { offset ->
+                            isUserDragging = true
                             val cx = size.width / 2f
                             val scaleX = (size.width - 40f * density) / (2f * rangeX)
-                            probeX = ((offset.x - cx) / scaleX).coerceIn(-rangeX, rangeX)
+                            manualProbeX = ((offset.x - cx) / scaleX).coerceIn(-rangeX, rangeX)
                         },
                         onDrag = { change, _ ->
                             change.consume()
+                            isUserDragging = true
                             val cx = size.width / 2f
                             val scaleX = (size.width - 40f * density) / (2f * rangeX)
-                            probeX = ((change.position.x - cx) / scaleX).coerceIn(-rangeX, rangeX)
+                            manualProbeX = ((change.position.x - cx) / scaleX).coerceIn(-rangeX, rangeX)
                         }
                     )
                 }
@@ -2242,7 +2313,7 @@ private fun MathGraphCanvas(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (diagram.funcType == "QUADRATIC") {
                     OutlinedButton(
-                        onClick = { probeX = diagram.vertexX },
+                        onClick = { isUserDragging = true; manualProbeX = diagram.vertexX },
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(34.dp)
@@ -2251,7 +2322,7 @@ private fun MathGraphCanvas(
                     }
                     if (diagram.root1 != null) {
                         OutlinedButton(
-                            onClick = { probeX = diagram.root1!! },
+                            onClick = { isUserDragging = true; manualProbeX = diagram.root1!! },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier.height(34.dp)
@@ -2261,12 +2332,22 @@ private fun MathGraphCanvas(
                     }
                 } else {
                     OutlinedButton(
-                        onClick = { probeX = 0f },
+                        onClick = { isUserDragging = true; manualProbeX = 0f },
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(34.dp)
                     ) {
                         Text("x=0", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (isUserDragging) {
+                    FilledTonalButton(
+                        onClick = { isUserDragging = false },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("▶ Auto", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -3980,6 +4061,2164 @@ private fun EcosystemPyramidCanvas(
                     text = currentInfo.third,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+// ── Mathematics: Interactive Geometric Shape & Cultivated Field Canvas ──
+
+@Composable
+private fun GeometryCanvas(
+    diagram: PhysicsDiagram.Geometry,
+    modifier: Modifier = Modifier
+) {
+    when {
+        diagram.shapeType == "RECTANGLE" -> RectangleCanvas(diagram = diagram, modifier = modifier)
+        diagram.shapeType == "CIRCLE" -> CircleCanvas(diagram = diagram, modifier = modifier)
+        diagram.subtype == "HERON" || (diagram.sideA != null && diagram.sideB != null && diagram.sideC != null) ->
+            HeronTriangleCanvas(diagram = diagram, modifier = modifier)
+        else -> TriangleCanvas(diagram = diagram, modifier = modifier)
+    }
+}
+
+@Composable
+private fun HeronTriangleCanvas(
+    diagram: PhysicsDiagram.Geometry,
+    modifier: Modifier = Modifier
+) {
+    val initialA = diagram.sideA ?: 50f
+    val initialB = diagram.sideB ?: 78f
+    val initialC = diagram.sideC ?: 112f
+    val unit = diagram.unit
+
+    var currentA by remember(diagram) { mutableFloatStateOf(initialA) }
+    var currentB by remember(diagram) { mutableFloatStateOf(initialB) }
+    var currentC by remember(diagram) { mutableFloatStateOf(initialC) }
+    var showAltitude by remember(diagram) { mutableStateOf(true) }
+
+    // Keep C as longest side (base)
+    val sorted = listOf(currentA, currentB, currentC).sorted()
+    val a = sorted[0]
+    val b = sorted[1]
+    val c = sorted[2]
+
+    val triState = PhysicsWorld2D.TriangleState(a = a, b = b, c = c)
+    val s = triState.semiPerimeter
+    val area = triState.area
+    val altitude = triState.altitude
+    val apexOffsetX = triState.apexOffsetX
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val triangleColor = Color(0xFF00897B) // Teal
+    val altitudeColor = Color(0xFFD81B60) // Magenta
+    val dimensionColor = Color(0xFF1565C0) // Blue
+
+    val infiniteTransition = rememberInfiniteTransition(label = "HeronScan")
+    val scanProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "HeronScanProg"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(230.dp)
+        ) {
+            val width = size.width
+            val height = size.height
+
+            val groundY = height * 0.76f
+            val startX = 36.dp.toPx()
+            val availW = width - 72.dp.toPx()
+            val availH = groundY - 28.dp.toPx()
+
+            val scale = min(
+                availW / max(c, 1f),
+                availH / max(altitude, 1f)
+            )
+
+            val basePx = c * scale
+            val leftX = startX + (availW - basePx) / 2f
+            val rightX = leftX + basePx
+            val apexX = leftX + (apexOffsetX * scale)
+            val apexY = groundY - (altitude * scale)
+
+            val leftVertex = Offset(leftX, groundY)
+            val rightVertex = Offset(rightX, groundY)
+            val apex = Offset(apexX, apexY)
+            val foot = Offset(apexX, groundY)
+
+            val isValid = triState.isValidTriangle
+
+            // 1. Draw ground reference baseline
+            drawLine(
+                color = outlineColor.copy(alpha = 0.4f),
+                start = Offset(16.dp.toPx(), groundY),
+                end = Offset(width - 16.dp.toPx(), groundY),
+                strokeWidth = 1.5.dp.toPx()
+            )
+
+            if (!isValid) {
+                // Draw degenerate flat line
+                drawLine(
+                    color = Color(0xFFD32F2F),
+                    start = leftVertex,
+                    end = rightVertex,
+                    strokeWidth = 3.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
+                )
+                drawCircle(color = Color(0xFFD32F2F), radius = 6.dp.toPx(), center = leftVertex)
+                drawCircle(color = Color(0xFFD32F2F), radius = 6.dp.toPx(), center = rightVertex)
+            } else {
+                // 2. Draw Scalene Triangle Path
+                val trianglePath = Path().apply {
+                    moveTo(apex.x, apex.y)
+                    lineTo(rightVertex.x, rightVertex.y)
+                    lineTo(leftVertex.x, leftVertex.y)
+                    close()
+                }
+
+                // Fill with soft teal
+                drawPath(
+                    path = trianglePath,
+                    color = triangleColor.copy(alpha = 0.16f)
+                )
+
+                // Dynamic contour hatch lines inside triangle
+                val hatchStep = 18.dp.toPx()
+                var hy = apexY + hatchStep
+                while (hy < groundY - 4.dp.toPx()) {
+                    val frac = ((hy - apexY) / max(1f, groundY - apexY)).coerceIn(0f, 1f)
+                    val hl = apexX - (apexX - leftX) * frac
+                    val hr = apexX + (rightX - apexX) * frac
+                    val pulse = (0.20f + 0.18f * sin(((frac - scanProgress) * 2f * PI.toFloat()))).coerceIn(0.08f, 0.45f)
+                    drawLine(
+                        color = triangleColor.copy(alpha = pulse),
+                        start = Offset(hl + 4.dp.toPx(), hy),
+                        end = Offset(hr - 4.dp.toPx(), hy),
+                        strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+                    )
+                    hy += hatchStep
+                }
+
+                // Outline of triangle
+                drawPath(
+                    path = trianglePath,
+                    color = triangleColor,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // 3. Altitude (Height) line dropped from Apex to longest side (Base C)
+                if (showAltitude) {
+                    drawLine(
+                        color = altitudeColor,
+                        start = apex,
+                        end = foot,
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                    )
+
+                    // Right angle square marker at foot of altitude
+                    val boxSize = 9.dp.toPx()
+                    drawLine(
+                        color = altitudeColor,
+                        start = Offset(foot.x, foot.y - boxSize),
+                        end = Offset(foot.x + boxSize, foot.y - boxSize),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                    drawLine(
+                        color = altitudeColor,
+                        start = Offset(foot.x + boxSize, foot.y - boxSize),
+                        end = Offset(foot.x + boxSize, foot.y),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+
+                    // Dynamic Laser measurement beam traveling along altitude
+                    val laserY = apexY + (groundY - apexY) * scanProgress
+                    drawLine(
+                        color = Color(0xFF00E676).copy(alpha = 0.85f),
+                        start = Offset(apexX - 18.dp.toPx(), laserY),
+                        end = Offset(apexX + 18.dp.toPx(), laserY),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                    drawCircle(
+                        color = Color(0xFF00E676),
+                        radius = 3.dp.toPx(),
+                        center = Offset(apexX, laserY)
+                    )
+                }
+
+                // 4. Vertex dots & Labels (A, B, C)
+                drawCircle(color = primaryColor, radius = 5.dp.toPx(), center = apex)
+                drawCircle(color = primaryColor, radius = 5.dp.toPx(), center = leftVertex)
+                drawCircle(color = primaryColor, radius = 5.dp.toPx(), center = rightVertex)
+            }
+
+            // 5. Base dimension double-arrow below ground line
+            val dimY = groundY + 16.dp.toPx()
+            drawDoubleArrow(
+                color = dimensionColor,
+                start = Offset(leftX, dimY),
+                end = Offset(rightX, dimY),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // Native Text Annotations
+            drawContext.canvas.nativeCanvas.apply {
+                val tp = Paint().apply {
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+
+                if (!isValid) {
+                    tp.textSize = 26f
+                    tp.color = Color(0xFFD32F2F).toArgb()
+                    drawText("⚠️ Degenerate: Triangle Inequality Violated (a + b ≤ c)", width / 2f, groundY - 32.dp.toPx(), tp)
+
+                    tp.textSize = 24f
+                    tp.color = dimensionColor.toArgb()
+                    drawText("Base (c) = ${c.toInt()} $unit", (leftX + rightX) / 2f, dimY + 20.dp.toPx(), tp)
+                } else {
+                    // Base label
+                    tp.textSize = 25f
+                    tp.color = dimensionColor.toArgb()
+                    drawText("Base (c) = ${c.toInt()} $unit", (leftX + rightX) / 2f, dimY + 20.dp.toPx(), tp)
+
+                    // Side a label (along left edge)
+                    val midLeftX = (apex.x + leftVertex.x) / 2f - 24.dp.toPx()
+                    val midLeftY = (apex.y + leftVertex.y) / 2f
+                    tp.textSize = 24f
+                    tp.color = triangleColor.toArgb()
+                    drawText("a = ${a.toInt()} $unit", midLeftX, midLeftY, tp)
+
+                    // Side b label (along right edge)
+                    val midRightX = (apex.x + rightVertex.x) / 2f + 24.dp.toPx()
+                    val midRightY = (apex.y + rightVertex.y) / 2f
+                    drawText("b = ${b.toInt()} $unit", midRightX, midRightY, tp)
+
+                    // Altitude label
+                    if (showAltitude) {
+                        tp.textSize = 24f
+                        tp.color = altitudeColor.toArgb()
+                        val altLabelX = if (apexOffsetX > c / 2f) apexX - 28.dp.toPx() else apexX + 28.dp.toPx()
+                        drawText("h = %.1f $unit".format(Locale.US, altitude), altLabelX, (apexY + groundY) / 2f, tp)
+                    }
+
+                    // Vertex Labels
+                    tp.textSize = 22f
+                    tp.color = primaryColor.toArgb()
+                    drawText("A (Apex)", apex.x, apex.y - 8.dp.toPx(), tp)
+                    drawText("B", leftVertex.x - 12.dp.toPx(), leftVertex.y + 4.dp.toPx(), tp)
+                    drawText("C", rightVertex.x + 12.dp.toPx(), rightVertex.y + 4.dp.toPx(), tp)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Heron's Formula Analytical HUD Card
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (triState.isValidTriangle) Color(0xFFE0F2F1).copy(alpha = 0.8f) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+            border = BorderStroke(1.dp, if (triState.isValidTriangle) Color(0xFF80CBC4) else MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                if (triState.isValidTriangle) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "📐 Semi-Perimeter (s): %.1f %s".format(Locale.US, s, unit),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00695C)
+                        )
+                        Text(
+                            text = "2s = %.0f %s".format(Locale.US, a + b + c, unit),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF004D40)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Area: √[s(s-a)(s-b)(s-c)] = %,.0f %s²".format(Locale.US, area, unit),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00796B)
+                        )
+                        Text(
+                            text = "Altitude (h) = %.1f %s".format(Locale.US, altitude, unit),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = altitudeColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Angles: ∠A=%.1f°, ∠B=%.1f°, ∠C=%.1f°".format(Locale.US, triState.angleADeg, triState.angleBDeg, triState.angleCDeg),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF004D40),
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "⚠️ Triangle Inequality Violated (a + b ≤ c)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Sum of any two sides must exceed the third: %.0f + %.0f = %.0f ≤ %.0f".format(Locale.US, a, b, a + b, c),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Interactive Heron's Formula Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "🔬 Interactive Heron's Formula Lab:",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            FilledTonalButton(
+                onClick = { showAltitude = !showAltitude },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text(
+                    text = if (showAltitude) "Hide Altitude" else "Show Altitude",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Sliders for dynamic experimentation across all 3 sides
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Slider for Side a
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Side a: %.0f %s".format(Locale.US, currentA, unit),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (triState.isValidTriangle) "∠A = %.1f°".format(Locale.US, triState.angleADeg) else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryColor
+                )
+            }
+            Slider(
+                value = currentA,
+                onValueChange = { currentA = it },
+                valueRange = 10f..180f,
+                modifier = Modifier.fillMaxWidth().height(28.dp)
+            )
+
+            // Slider for Side b
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Side b: %.0f %s".format(Locale.US, currentB, unit),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (triState.isValidTriangle) "∠B = %.1f°".format(Locale.US, triState.angleBDeg) else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryColor
+                )
+            }
+            Slider(
+                value = currentB,
+                onValueChange = { currentB = it },
+                valueRange = 10f..180f,
+                modifier = Modifier.fillMaxWidth().height(28.dp)
+            )
+
+            // Slider for Side c (Base)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Side c (Base): %.0f %s".format(Locale.US, currentC, unit),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (triState.isValidTriangle) "∠C = %.1f°".format(Locale.US, triState.angleCDeg) else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryColor
+                )
+            }
+            Slider(
+                value = currentC,
+                onValueChange = { currentC = it },
+                valueRange = 10f..220f,
+                modifier = Modifier.fillMaxWidth().height(28.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            OutlinedButton(
+                onClick = {
+                    currentA = initialA
+                    currentB = initialB
+                    currentC = initialC
+                },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Text("↺ Reset Given Values", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TriangleCanvas(
+    diagram: PhysicsDiagram.Geometry,
+    modifier: Modifier = Modifier
+) {
+    val initialBase = diagram.base ?: 900f
+    val initialHeight = diagram.height ?: 300f
+    val rate = diagram.rate ?: 24f
+
+    var currentBase by remember(diagram) { mutableFloatStateOf(initialBase) }
+    var currentHeight by remember(diagram) { mutableFloatStateOf(initialHeight) }
+    var selectedRatio by remember(diagram) { mutableIntStateOf(3) } // 2, 3, 4
+    var showAltitude by remember(diagram) { mutableStateOf(true) }
+
+    val currentArea = 0.5f * currentBase * currentHeight
+    val currentHectares = currentArea / 10000f
+    val currentCost = currentHectares * rate
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val fieldGreen = Color(0xFF2E7D32)
+    val altitudeColor = Color(0xFF7B1FA2)
+    val dimensionColor = Color(0xFF1565C0)
+
+    val infiniteTransition = rememberInfiniteTransition(label = "FieldScan")
+    val scanProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "FieldScanProg"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+        ) {
+            val width = size.width
+            val height = size.height
+
+            val groundY = height * 0.78f
+            val topY = height * 0.14f
+            val startX = 48.dp.toPx()
+            val endX = width - 48.dp.toPx()
+            val midX = (startX + endX) / 2f
+
+            // Triangle vertices
+            val apex = Offset(midX, topY)
+            val leftVertex = Offset(startX, groundY)
+            val rightVertex = Offset(endX, groundY)
+
+            // 1. Draw agricultural cultivated field boundary & furrow texture
+            val fieldPath = Path().apply {
+                moveTo(apex.x, apex.y)
+                lineTo(rightVertex.x, rightVertex.y)
+                lineTo(leftVertex.x, leftVertex.y)
+                close()
+            }
+
+            // Lush green field fill
+            drawPath(
+                path = fieldPath,
+                color = fieldGreen.copy(alpha = 0.18f)
+            )
+
+            // Cultivation furrow lines inside the field with dynamic traveling light wave
+            val furrowStep = 18.dp.toPx()
+            var fy = topY + furrowStep
+            while (fy < groundY - 4.dp.toPx()) {
+                val frac = (fy - topY) / (groundY - topY)
+                val furrowLeft = midX - (midX - startX) * frac
+                val furrowRight = midX + (endX - midX) * frac
+                val waveAlpha = (0.22f + 0.20f * sin(((frac - scanProgress) * 2f * PI.toFloat()))).coerceIn(0.12f, 0.48f)
+                drawLine(
+                    color = fieldGreen.copy(alpha = waveAlpha),
+                    start = Offset(furrowLeft + 6.dp.toPx(), fy),
+                    end = Offset(furrowRight - 6.dp.toPx(), fy),
+                    strokeWidth = 1.3.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                )
+                fy += furrowStep
+            }
+
+            // Outline of the triangle
+            drawPath(
+                path = fieldPath,
+                color = fieldGreen,
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // 2. Vertex dots & Labels (A, B, C)
+            drawCircle(color = primaryColor, radius = 4.5.dp.toPx(), center = apex)
+            drawCircle(color = primaryColor, radius = 4.5.dp.toPx(), center = leftVertex)
+            drawCircle(color = primaryColor, radius = 4.5.dp.toPx(), center = rightVertex)
+
+            // 3. Altitude (Height) line dropped from Apex
+            if (showAltitude) {
+                drawLine(
+                    color = altitudeColor,
+                    start = apex,
+                    end = Offset(midX, groundY),
+                    strokeWidth = 2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                )
+                // Right angle marker at foot of altitude
+                val boxSize = 10.dp.toPx()
+                drawLine(
+                    color = altitudeColor,
+                    start = Offset(midX, groundY - boxSize),
+                    end = Offset(midX + boxSize, groundY - boxSize),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+                drawLine(
+                    color = altitudeColor,
+                    start = Offset(midX + boxSize, groundY - boxSize),
+                    end = Offset(midX + boxSize, groundY),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+
+                // Dynamic Laser Scanner measuring altitude live
+                val laserY = topY + (groundY - topY) * scanProgress
+                drawLine(
+                    color = Color(0xFF00E676).copy(alpha = 0.85f),
+                    start = Offset(midX - 22.dp.toPx(), laserY),
+                    end = Offset(midX + 22.dp.toPx(), laserY),
+                    strokeWidth = 2.5.dp.toPx()
+                )
+                drawCircle(
+                    color = Color(0xFF00E676),
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(midX, laserY)
+                )
+            }
+
+            // 4. Base dimension double-arrow below ground line
+            val dimY = groundY + 16.dp.toPx()
+            drawDoubleArrow(
+                color = dimensionColor,
+                start = Offset(startX, dimY),
+                end = Offset(endX, dimY),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // Native text annotations
+            drawContext.canvas.nativeCanvas.apply {
+                val tp = Paint().apply {
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+
+                // Base label
+                tp.textSize = 26f
+                tp.color = dimensionColor.toArgb()
+                drawText("Base (b) = ${currentBase.toInt()} m", midX, dimY + 22.dp.toPx(), tp)
+
+                // Height label
+                if (showAltitude) {
+                    tp.textSize = 25f
+                    tp.color = altitudeColor.toArgb()
+                    drawText("h = ${currentHeight.toInt()} m", midX - 32.dp.toPx(), (topY + groundY) / 2f, tp)
+                }
+
+                // Vertex labels A, B, C
+                tp.textSize = 22f
+                tp.color = primaryColor.toArgb()
+                drawText("A (Apex)", apex.x, apex.y - 8.dp.toPx(), tp)
+                drawText("B", leftVertex.x - 12.dp.toPx(), leftVertex.y + 4.dp.toPx(), tp)
+                drawText("C", rightVertex.x + 12.dp.toPx(), rightVertex.y + 4.dp.toPx(), tp)
+
+                // Central cultivated area stamp
+                tp.textSize = 23f
+                tp.color = fieldGreen.toArgb()
+                drawText("🌱 Cultivated Area", midX + 38.dp.toPx(), (topY + groundY) / 2f + 14.dp.toPx(), tp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Live Cultivation & Geometry HUD
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFE8F5E9).copy(alpha = 0.75f),
+            border = BorderStroke(1.dp, Color(0xFFA5D6A7)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🌾 Field Area: %.1f hectares".format(Locale.US, currentHectares),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B5E20)
+                    )
+                    Text(
+                        text = "%,.0f m²".format(Locale.US, currentArea),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = dimensionColor
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Rate: ₹%.0f / ha".format(Locale.US, rate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "💰 Total Cost = ₹%,.0f".format(Locale.US, currentCost),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFC2185B)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Interactive "What-If?" Ratio & Height Controls
+        Text(
+            text = "Interactive What-If? Ratio & Height Explorer:",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(
+                2 to "b = 2h",
+                3 to "b = 3h (Given)",
+                4 to "b = 4h"
+            ).forEach { (r, label) ->
+                val isSelected = selectedRatio == r
+                if (isSelected) {
+                    FilledTonalButton(
+                        onClick = {
+                            selectedRatio = r
+                            val solvedH = sqrt((2f * currentArea) / r)
+                            currentHeight = solvedH
+                            currentBase = solvedH * r
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            selectedRatio = r
+                            val solvedH = sqrt((2f * currentArea) / r)
+                            currentHeight = solvedH
+                            currentBase = solvedH * r
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Height Scrubber Slider
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Height (h): ${currentHeight.toInt()} m",
+                style = MaterialTheme.typography.labelSmall,
+                color = altitudeColor,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(130.dp)
+            )
+            Slider(
+                value = currentHeight,
+                onValueChange = { newH ->
+                    currentHeight = newH
+                    currentBase = newH * selectedRatio
+                },
+                valueRange = 100f..500f,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Mathematical Step-by-Step Proof Box
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(8.dp)) {
+                Text(
+                    text = "📐 Mathematical Derivation & Proof:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "1. Area = Total Cost ÷ Rate = ₹${(diagram.cost ?: 324f).toInt()} ÷ ₹${rate.toInt()}/ha = %.1f ha = %,.0f m²"
+                        .format(Locale.US, (diagram.cost ?: 324f) / rate, ((diagram.cost ?: 324f) / rate) * 10000f),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "2. Area = ½ × b × h  and  b = ${selectedRatio}h  ⇒  Area = ½ × (${selectedRatio}h) × h = %.1f h²"
+                        .format(Locale.US, 0.5f * selectedRatio),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "3. h² = %,.0f ÷ %.1f = %,.0f  ⇒  h = %d m,  b = %d m"
+                        .format(Locale.US, currentArea, 0.5f * selectedRatio, currentArea / (0.5f * selectedRatio), currentHeight.toInt(), currentBase.toInt()),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1B5E20)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RectangleCanvas(
+    diagram: PhysicsDiagram.Geometry,
+    modifier: Modifier = Modifier
+) {
+    val initialLength = diagram.length ?: 80f
+    val initialWidth = diagram.width ?: 50f
+    val rate = diagram.rate ?: 15f
+
+    var currentLength by remember(diagram) { mutableFloatStateOf(initialLength) }
+    var currentWidth by remember(diagram) { mutableFloatStateOf(initialWidth) }
+
+    val currentArea = currentLength * currentWidth
+    val currentPerimeter = 2f * (currentLength + currentWidth)
+    val currentDiagonal = sqrt(currentLength * currentLength + currentWidth * currentWidth)
+    val currentCost = if (diagram.cost != null && diagram.area != null && diagram.area > 0f) {
+        (currentArea / diagram.area) * diagram.cost
+    } else {
+        currentPerimeter * rate
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val fieldGreen = Color(0xFF2E7D32)
+    val dimensionColor = Color(0xFF1565C0)
+    val diagonalColor = Color(0xFFE65100)
+
+    val infiniteTransition = rememberInfiniteTransition(label = "RectScan")
+    val scanProgress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "RectScanProg"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+        ) {
+            val canvasW = size.width
+            val canvasH = size.height
+
+            val marginH = 48.dp.toPx()
+            val marginV = 32.dp.toPx()
+            val availW = canvasW - 2f * marginH
+            val availH = canvasH - 2f * marginV
+
+            // Aspect ratio scaling
+            val scale = min(availW / currentLength, availH / currentWidth)
+            val rectDrawW = currentLength * scale
+            val rectDrawH = currentWidth * scale
+
+            val rectL = (canvasW - rectDrawW) / 2f
+            val rectT = (canvasH - rectDrawH) / 2f
+            val rectR = rectL + rectDrawW
+            val rectB = rectT + rectDrawH
+
+            // 1. Rectangular Field Fill
+            drawRect(
+                color = fieldGreen.copy(alpha = 0.16f),
+                topLeft = Offset(rectL, rectT),
+                size = Size(rectDrawW, rectDrawH)
+            )
+
+            // Dynamic Furrow Scan lines
+            val furrowStep = 18.dp.toPx()
+            var fy = rectT + furrowStep
+            while (fy < rectB - 4.dp.toPx()) {
+                val frac = (fy - rectT) / rectDrawH
+                val waveAlpha = (0.20f + 0.20f * sin((frac - scanProgress) * 2f * PI.toFloat())).coerceIn(0.12f, 0.45f)
+                drawLine(
+                    color = fieldGreen.copy(alpha = waveAlpha),
+                    start = Offset(rectL + 6.dp.toPx(), fy),
+                    end = Offset(rectR - 6.dp.toPx(), fy),
+                    strokeWidth = 1.3.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                )
+                fy += furrowStep
+            }
+
+            // Outline of the rectangle
+            drawRect(
+                color = fieldGreen,
+                topLeft = Offset(rectL, rectT),
+                size = Size(rectDrawW, rectDrawH),
+                style = Stroke(width = 3.dp.toPx())
+            )
+
+            // Diagonal dashed line
+            drawLine(
+                color = diagonalColor.copy(alpha = 0.65f),
+                start = Offset(rectL, rectB),
+                end = Offset(rectR, rectT),
+                strokeWidth = 1.8.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+            )
+
+            // Right-angle 90° markers at corners
+            val box = 9.dp.toPx()
+            drawLine(color = fieldGreen, start = Offset(rectL + box, rectT), end = Offset(rectL + box, rectT + box), strokeWidth = 1.2.dp.toPx())
+            drawLine(color = fieldGreen, start = Offset(rectL, rectT + box), end = Offset(rectL + box, rectT + box), strokeWidth = 1.2.dp.toPx())
+            drawLine(color = fieldGreen, start = Offset(rectR - box, rectB), end = Offset(rectR - box, rectB - box), strokeWidth = 1.2.dp.toPx())
+            drawLine(color = fieldGreen, start = Offset(rectR, rectB - box), end = Offset(rectR - box, rectB - box), strokeWidth = 1.2.dp.toPx())
+
+            // 2. Vertex dots A, B, C, D
+            val cornerRadius = 4.dp.toPx()
+            drawCircle(color = primaryColor, radius = cornerRadius, center = Offset(rectL, rectT))
+            drawCircle(color = primaryColor, radius = cornerRadius, center = Offset(rectR, rectT))
+            drawCircle(color = primaryColor, radius = cornerRadius, center = Offset(rectR, rectB))
+            drawCircle(color = primaryColor, radius = cornerRadius, center = Offset(rectL, rectB))
+
+            // 3. Length double arrow below bottom
+            val dimBottomY = rectB + 14.dp.toPx()
+            drawDoubleArrow(
+                color = dimensionColor,
+                start = Offset(rectL, dimBottomY),
+                end = Offset(rectR, dimBottomY),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // 4. Width double arrow on left
+            val dimLeftX = rectL - 14.dp.toPx()
+            drawDoubleArrow(
+                color = Color(0xFF7B1FA2),
+                start = Offset(dimLeftX, rectT),
+                end = Offset(dimLeftX, rectB),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // Native text annotations
+            drawContext.canvas.nativeCanvas.apply {
+                val tp = Paint().apply {
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+
+                // Length text
+                tp.textSize = 25f
+                tp.color = dimensionColor.toArgb()
+                drawText("Length (l) = ${currentLength.toInt()} m", (rectL + rectR) / 2f, dimBottomY + 20.dp.toPx(), tp)
+
+                // Width text
+                tp.textSize = 25f
+                tp.color = Color(0xFF7B1FA2).toArgb()
+                tp.textAlign = Paint.Align.RIGHT
+                drawText("w = ${currentWidth.toInt()} m", dimLeftX - 6.dp.toPx(), (rectT + rectB) / 2f + 6.dp.toPx(), tp)
+
+                // Diagonal text
+                tp.textSize = 21f
+                tp.color = diagonalColor.toArgb()
+                tp.textAlign = Paint.Align.CENTER
+                drawText("d = %.1f m".format(Locale.US, currentDiagonal), (rectL + rectR) / 2f - 24.dp.toPx(), (rectT + rectB) / 2f - 14.dp.toPx(), tp)
+
+                // Vertex labels A, B, C, D
+                tp.textSize = 22f
+                tp.color = primaryColor.toArgb()
+                tp.textAlign = Paint.Align.RIGHT
+                drawText("A", rectL - 6.dp.toPx(), rectT - 4.dp.toPx(), tp)
+                tp.textAlign = Paint.Align.LEFT
+                drawText("B", rectR + 6.dp.toPx(), rectT - 4.dp.toPx(), tp)
+                drawText("C", rectR + 6.dp.toPx(), rectB + 16.dp.toPx(), tp)
+                tp.textAlign = Paint.Align.RIGHT
+                drawText("D", rectL - 6.dp.toPx(), rectB + 16.dp.toPx(), tp)
+
+                // Central label
+                tp.textSize = 23f
+                tp.color = fieldGreen.toArgb()
+                tp.textAlign = Paint.Align.CENTER
+                drawText("🌱 Rectangular Field", (rectL + rectR) / 2f, (rectT + rectB) / 2f + 16.dp.toPx(), tp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Live Rectangular Geometry HUD
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFE8F5E9).copy(alpha = 0.75f),
+            border = BorderStroke(1.dp, Color(0xFFA5D6A7)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🌾 Area: %,.0f m²".format(Locale.US, currentArea),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B5E20)
+                    )
+                    Text(
+                        text = "Perimeter (P) = %.0f m".format(Locale.US, currentPerimeter),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = dimensionColor
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Diagonal (d): %.1f m".format(Locale.US, currentDiagonal),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "💰 Cost = ₹%,.0f".format(Locale.US, currentCost),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFC2185B)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Sliders for Length & Width
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Length: ${currentLength.toInt()} m",
+                style = MaterialTheme.typography.labelSmall,
+                color = dimensionColor,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(110.dp)
+            )
+            Slider(
+                value = currentLength,
+                onValueChange = { currentLength = it },
+                valueRange = 20f..150f,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Width: ${currentWidth.toInt()} m",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF7B1FA2),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(110.dp)
+            )
+            Slider(
+                value = currentWidth,
+                onValueChange = { currentWidth = it },
+                valueRange = 10f..100f,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Mathematical Step-by-Step Proof Box
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(8.dp)) {
+                Text(
+                    text = "📐 Mathematical Derivation & Proof:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "1. Area = length × breadth = ${currentLength.toInt()} m × ${currentWidth.toInt()} m = %,.0f m²"
+                        .format(Locale.US, currentArea),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "2. Perimeter = 2 × (length + breadth) = 2 × (${currentLength.toInt()} + ${currentWidth.toInt()}) = %d m"
+                        .format(Locale.US, currentPerimeter.toInt()),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "3. Diagonal = √(l² + w²) = √(${currentLength.toInt()}² + ${currentWidth.toInt()}²) = %.1f m"
+                        .format(Locale.US, currentDiagonal),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1B5E20)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CircleCanvas(
+    diagram: PhysicsDiagram.Geometry,
+    modifier: Modifier = Modifier
+) {
+    val initialRadius = diagram.radius ?: 28f
+    val rate = diagram.rate ?: 10f
+
+    var currentRadius by remember(diagram) { mutableFloatStateOf(initialRadius) }
+
+    val currentDiameter = currentRadius * 2f
+    val currentArea = Math.PI.toFloat() * currentRadius * currentRadius
+    val currentCircumference = 2f * Math.PI.toFloat() * currentRadius
+    val currentCost = if (diagram.cost != null && diagram.area != null && diagram.area > 0f) {
+        (currentArea / diagram.area) * diagram.cost
+    } else {
+        currentArea * rate
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val fieldGreen = Color(0xFF2E7D32)
+    val dimensionColor = Color(0xFF1565C0)
+    val radiusColor = Color(0xFFD84315)
+
+    val infiniteTransition = rememberInfiniteTransition(label = "CircleOrbit")
+    val orbitAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "CircleOrbitAngle"
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+        ) {
+            val canvasW = size.width
+            val canvasH = size.height
+            val center = Offset(canvasW / 2f, canvasH / 2f)
+
+            val maxR = min(canvasW, canvasH) * 0.40f
+            val radiusPx = maxR
+
+            // 1. Circle Lawn Fill
+            drawCircle(
+                color = fieldGreen.copy(alpha = 0.16f),
+                radius = radiusPx,
+                center = center
+            )
+
+            // Concentric track rings
+            for (step in 1..3) {
+                drawCircle(
+                    color = fieldGreen.copy(alpha = 0.20f),
+                    radius = radiusPx * (step / 3f),
+                    center = center,
+                    style = Stroke(width = 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                )
+            }
+
+            // Circle Perimeter Outline
+            drawCircle(
+                color = fieldGreen,
+                radius = radiusPx,
+                center = center,
+                style = Stroke(width = 3.dp.toPx())
+            )
+
+            // Center Point O
+            drawCircle(color = primaryColor, radius = 5.dp.toPx(), center = center)
+
+            // Diameter Dashed Line (Horizontal)
+            drawLine(
+                color = outlineColor.copy(alpha = 0.5f),
+                start = Offset(center.x - radiusPx, center.y),
+                end = Offset(center.x + radiusPx, center.y),
+                strokeWidth = 1.5.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+            )
+
+            // Radius Arrow from center to right-angled angle (at 45 degrees)
+            val rad45 = Math.toRadians(45.0).toFloat()
+            val edgePoint = Offset(center.x + radiusPx * cos(rad45), center.y - radiusPx * sin(rad45))
+            drawLine(
+                color = radiusColor,
+                start = center,
+                end = edgePoint,
+                strokeWidth = 2.5.dp.toPx()
+            )
+            drawCircle(color = radiusColor, radius = 4.dp.toPx(), center = edgePoint)
+
+            // Orbiting Runner / Marker around perimeter
+            val radOrbit = Math.toRadians(orbitAngle.toDouble()).toFloat()
+            val runnerPos = Offset(center.x + radiusPx * cos(radOrbit), center.y + radiusPx * sin(radOrbit))
+            drawCircle(color = Color(0xFF00E676), radius = 6.dp.toPx(), center = runnerPos)
+
+            // Native Text Annotations
+            drawContext.canvas.nativeCanvas.apply {
+                val tp = Paint().apply {
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+
+                // Radius Label along arrow
+                tp.textSize = 25f
+                tp.color = radiusColor.toArgb()
+                drawText("r = ${currentRadius.toInt()} m", center.x + radiusPx * 0.45f * cos(rad45) - 10.dp.toPx(), center.y - radiusPx * 0.45f * sin(rad45) - 6.dp.toPx(), tp)
+
+                // Diameter Label
+                tp.textSize = 22f
+                tp.color = outlineColor.toArgb()
+                drawText("d = ${currentDiameter.toInt()} m", center.x, center.y + 18.dp.toPx(), tp)
+
+                // Center O
+                tp.textSize = 23f
+                tp.color = primaryColor.toArgb()
+                drawText("O", center.x - 12.dp.toPx(), center.y - 8.dp.toPx(), tp)
+
+                // Perimeter Title
+                tp.textSize = 23f
+                tp.color = fieldGreen.toArgb()
+                drawText("🌱 Circular Park / Track", center.x, center.y - radiusPx - 8.dp.toPx(), tp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Live Circle Geometry HUD
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFE8F5E9).copy(alpha = 0.75f),
+            border = BorderStroke(1.dp, Color(0xFFA5D6A7)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🌾 Area: %,.1f m²".format(Locale.US, currentArea),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B5E20)
+                    )
+                    Text(
+                        text = "Circumference = %.1f m".format(Locale.US, currentCircumference),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = dimensionColor
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Diameter (d): ${currentDiameter.toInt()} m",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "💰 Cost = ₹%,.0f".format(Locale.US, currentCost),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFC2185B)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Radius Slider
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Radius: ${currentRadius.toInt()} m",
+                style = MaterialTheme.typography.labelSmall,
+                color = radiusColor,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(110.dp)
+            )
+            Slider(
+                value = currentRadius,
+                onValueChange = { currentRadius = it },
+                valueRange = 7f..70f,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Mathematical Step-by-Step Proof Box
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(8.dp)) {
+                Text(
+                    text = "📐 Mathematical Derivation & Proof:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "1. Radius r = ${currentRadius.toInt()} m  ⇒  Diameter d = 2r = %d m".format(Locale.US, currentDiameter.toInt()),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "2. Area A = π × r² = 3.1416 × (${currentRadius.toInt()})² = %,.1f m²".format(Locale.US, currentArea),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "3. Circumference C = 2 × π × r = 2 × 3.1416 × ${currentRadius.toInt()} = %.1f m".format(Locale.US, currentCircumference),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1B5E20)
+                )
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun CustomSimulationWebView(
+    diagram: PhysicsDiagram.CustomSimulation,
+    modifier: Modifier = Modifier
+) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(320.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF12131A))
+        ) {
+            AndroidView(
+                factory = { context ->
+                    WebView(context).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(0xFF12131A.toInt())
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.loadWithOverviewMode = true
+                        settings.useWideViewPort = true
+                        settings.displayZoomControls = false
+                        settings.builtInZoomControls = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                                android.util.Log.d("EduPulseSimJS", "${consoleMessage?.message()} [line ${consoleMessage?.lineNumber()}]")
+                                return true
+                            }
+                        }
+                        loadDataWithBaseURL("https://edupulse.internal/", diagram.htmlCode, "text/html", "UTF-8", null)
+                        webViewRef = this
+                    }
+                },
+                update = { webView ->
+                    webViewRef = webView
+                    val tag = webView.tag as? String
+                    if (tag != diagram.htmlCode) {
+                        webView.tag = diagram.htmlCode
+                        webView.loadDataWithBaseURL("https://edupulse.internal/", diagram.htmlCode, "text/html", "UTF-8", null)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(320.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF1E293B)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "● LIVE DYNAMIC SIMULATION",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF4CAF50)
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    webViewRef?.loadDataWithBaseURL("https://edupulse.internal/", diagram.htmlCode, "text/html", "UTF-8", null)
+                },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(36.dp)
+            ) {
+                Text("🔄 Restart", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InclinePlaneCanvas(
+    diagram: PhysicsDiagram.InclinePlane,
+    modifier: Modifier = Modifier
+) {
+    var currentAngle by remember(diagram) { mutableFloatStateOf(diagram.angleDegrees) }
+    var currentMu by remember(diagram) { mutableFloatStateOf(diagram.frictionCoeff) }
+    var currentMass by remember(diagram) { mutableFloatStateOf(diagram.mass) }
+    val slideProgress = remember(diagram) { Animatable(0f) }
+    var isSliding by remember(diagram) { mutableStateOf(true) }
+
+    val rad = Math.toRadians(currentAngle.toDouble()).toFloat()
+    val inclineState = remember(currentAngle, currentMass, currentMu, diagram.length) {
+        PhysicsWorld2D.InclineSimulationState(
+            angleDeg = currentAngle,
+            mass = currentMass,
+            frictionCoeff = currentMu,
+            rampLengthM = diagram.length
+        )
+    }
+    val normalF = inclineState.normalForce
+    val parallelF = inclineState.parallelForce
+    val frictionF = inclineState.frictionForce
+    val netA = inclineState.acceleration
+    val willSlide = inclineState.willSlide
+
+    LaunchedEffect(isSliding, currentAngle, currentMu, currentMass, diagram) {
+        if (isSliding && willSlide) {
+            while (isActive && isSliding) {
+                slideProgress.snapTo(0f)
+                val durationMs = (sqrt(20f / max(0.5f, netA)) * 750f).coerceIn(1200f, 4000f).toInt()
+                slideProgress.animateTo(1f, tween(durationMillis = durationMs, easing = LinearEasing))
+                kotlinx.coroutines.delay(600)
+            }
+        } else {
+            slideProgress.snapTo(0f)
+        }
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val normalColor = Color(0xFF00E5FF)
+    val gravityColor = Color(0xFFE53935)
+    val frictionColor = Color(0xFFFFB300)
+    val accelColor = Color(0xFF76FF03)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(230.dp)
+        ) {
+            val width = size.width
+            val height = size.height
+
+            val groundY = height * 0.82f
+            val startX = 36.dp.toPx()
+            val rampWidth = width * 0.76f
+            val endX = startX + rampWidth
+            val rampHeight = (rampWidth * tan(rad)).coerceIn(40.dp.toPx(), height * 0.62f)
+            val topY = groundY - rampHeight
+
+            // 1. Draw Ground Line
+            drawLine(
+                color = outlineColor.copy(alpha = 0.5f),
+                start = Offset(16.dp.toPx(), groundY),
+                end = Offset(width - 16.dp.toPx(), groundY),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // 2. Draw Incline Ramp Wedge
+            val rampPath = Path().apply {
+                moveTo(startX, groundY)
+                lineTo(startX, topY)
+                lineTo(endX, groundY)
+                close()
+            }
+            drawPath(
+                path = rampPath,
+                color = primaryColor.copy(alpha = 0.12f)
+            )
+            drawPath(
+                path = rampPath,
+                color = primaryColor,
+                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Right-angle marker at base
+            val markSize = 10.dp.toPx()
+            drawLine(primaryColor.copy(alpha = 0.6f), Offset(startX, groundY - markSize), Offset(startX + markSize, groundY - markSize), 1.5.dp.toPx())
+            drawLine(primaryColor.copy(alpha = 0.6f), Offset(startX + markSize, groundY - markSize), Offset(startX + markSize, groundY), 1.5.dp.toPx())
+
+            // Angle arc at apex near ground (endX)
+            drawContext.canvas.nativeCanvas.apply {
+                val tp = Paint().apply {
+                    isAntiAlias = true
+                    textSize = 24f
+                    color = primaryColor.toArgb()
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+                drawText("θ = ${currentAngle.toInt()}°", endX - 52.dp.toPx(), groundY - 8.dp.toPx(), tp)
+            }
+
+            // 3. Block Position on Hypotenuse
+            // Quadratic distance under constant acceleration s = 1/2 a t^2
+            val tau = slideProgress.value
+            val slideFrac = (tau * tau).coerceIn(0f, 0.88f)
+            val blockX = startX + (endX - startX) * slideFrac
+            val blockY = topY + (groundY - topY) * slideFrac
+
+            val blockW = 42.dp.toPx()
+            val blockH = 26.dp.toPx()
+
+            // Draw sliding block with rotation aligned to incline slope
+            drawContext.canvas.save()
+            // Incline angle goes down from topY to groundY, angle with horizontal is -rad
+            drawContext.canvas.nativeCanvas.rotate(
+                Math.toDegrees(atan2((groundY - topY).toDouble(), (endX - startX).toDouble())).toFloat(),
+                blockX,
+                blockY
+            )
+
+            val blockRect = androidx.compose.ui.geometry.Rect(
+                blockX - blockW / 2,
+                blockY - blockH,
+                blockX + blockW / 2,
+                blockY
+            )
+            drawRoundRect(
+                color = Color(0xFF2E7D32),
+                topLeft = blockRect.topLeft,
+                size = blockRect.size,
+                cornerRadius = CornerRadius(4.dp.toPx())
+            )
+            drawRoundRect(
+                color = Color(0xFFA5D6A7),
+                topLeft = blockRect.topLeft,
+                size = blockRect.size,
+                cornerRadius = CornerRadius(4.dp.toPx()),
+                style = Stroke(width = 2.dp.toPx())
+            )
+
+            // Block label
+            drawContext.canvas.nativeCanvas.apply {
+                val bp = Paint().apply {
+                    isAntiAlias = true
+                    textSize = 20f
+                    color = android.graphics.Color.WHITE
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+                drawText("${currentMass.toInt()} kg", blockX, blockY - blockH / 3, bp)
+            }
+
+            // Vector: Normal Force (perpendicular upward from ramp surface)
+            val fnLen = (28.dp.toPx() * (normalF / 50f)).coerceIn(20.dp.toPx(), 48.dp.toPx())
+            drawArrow(
+                color = normalColor,
+                start = Offset(blockX, blockY - blockH / 2),
+                end = Offset(blockX, blockY - blockH / 2 - fnLen),
+                strokeWidth = 2.5.dp.toPx()
+            )
+
+            // Vector: Friction (pointing backwards up the ramp)
+            if (frictionF > 0.5f) {
+                val fkLen = (24.dp.toPx() * (frictionF / 30f)).coerceIn(16.dp.toPx(), 40.dp.toPx())
+                drawArrow(
+                    color = frictionColor,
+                    start = Offset(blockX, blockY - blockH / 2),
+                    end = Offset(blockX - fkLen, blockY - blockH / 2),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+
+            drawContext.canvas.restore()
+
+            // Vector: Gravity (straight down in world coordinates)
+            val fgLen = (32.dp.toPx() * (currentMass / 5f)).coerceIn(24.dp.toPx(), 54.dp.toPx())
+            drawArrow(
+                color = gravityColor,
+                start = Offset(blockX, blockY - blockH / 2),
+                end = Offset(blockX, blockY - blockH / 2 + fgLen),
+                strokeWidth = 2.5.dp.toPx()
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Dynamic Telemetry Card
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (willSlide) Color(0xFFE8F5E9).copy(alpha = 0.8f) else Color(0xFFFFEBEE).copy(alpha = 0.8f),
+            border = BorderStroke(1.dp, if (willSlide) Color(0xFFA5D6A7) else Color(0xFFFFCDD2)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (willSlide) "⚡ Acceleration a = %.2f m/s²".format(Locale.US, netA) else "🛑 Static Equilibrium (No Slide)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (willSlide) Color(0xFF1B5E20) else Color(0xFFB71C1C)
+                    )
+                    Text(
+                        text = "F_net = %.1f N".format(Locale.US, currentMass * netA),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Fn = %.1f N".format(Locale.US, normalF), style = MaterialTheme.typography.labelSmall, color = Color(0xFF00838F))
+                    Text("Fg = %.1f N".format(Locale.US, inclineState.gravityForce), style = MaterialTheme.typography.labelSmall, color = Color(0xFFC62828))
+                    Text("f_k = %.1f N".format(Locale.US, frictionF), style = MaterialTheme.typography.labelSmall, color = Color(0xFFE65100))
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Interactive "What-If?" Angle & Friction Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Incline Angle (θ): ${currentAngle.toInt()}°", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(30f, 45f, 60f).forEach { ang ->
+                    OutlinedButton(
+                        onClick = { currentAngle = ang },
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("${ang.toInt()}°", fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+
+        Slider(
+            value = currentAngle,
+            onValueChange = { currentAngle = it },
+            valueRange = 15f..65f,
+            modifier = Modifier.fillMaxWidth().height(32.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Friction Coeff (μ): %.2f".format(Locale.US, currentMu), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(0.05f to "Ice", 0.20f to "Wood", 0.50f to "Rubber").forEach { (fric, label) ->
+                    OutlinedButton(
+                        onClick = { currentMu = fric },
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text(label, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+
+        Slider(
+            value = currentMu,
+            onValueChange = { currentMu = it },
+            valueRange = 0.0f..0.7f,
+            modifier = Modifier.fillMaxWidth().height(32.dp)
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mathematics: Statistics & Data Distribution Canvas (Mean, Median, Mode)
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun StatisticalCanvas(
+    diagram: PhysicsDiagram.Statistical,
+    modifier: Modifier = Modifier
+) {
+    val initialPoints = remember(diagram.dataPoints) {
+        if (diagram.dataPoints.isNotEmpty()) diagram.dataPoints
+        else listOf(15f, 18f, 12f, 20f, 16f, 14f, 19f, 17f, 13f, 16f)
+    }
+
+    var viewMode by remember { mutableIntStateOf(0) } // 0: Ordered Values, 1: Frequency Histogram, 2: Mean Deviations
+    var outlierShift by remember { mutableFloatStateOf(0f) } // Interactive Outlier Explorer
+    val animProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(viewMode) {
+        animProgress.snapTo(0f)
+        animProgress.animateTo(1f, animationSpec = tween(600, easing = FastOutSlowInEasing))
+    }
+
+    // Dynamic points with interactive outlier applied to the highest point
+    val dynamicPoints = remember(initialPoints, outlierShift) {
+        val sorted = initialPoints.sorted()
+        if (outlierShift == 0f) sorted
+        else {
+            val lastIdx = sorted.lastIndex
+            sorted.mapIndexed { idx, v -> if (idx == lastIdx) v + outlierShift else v }
+        }
+    }
+
+    val dynamicMean = remember(dynamicPoints) {
+        if (dynamicPoints.isNotEmpty()) dynamicPoints.sum() / dynamicPoints.size else diagram.mean
+    }
+
+    val dynamicMedian = remember(dynamicPoints) {
+        val s = dynamicPoints.sorted()
+        if (s.isEmpty()) diagram.median
+        else if (s.size % 2 == 1) s[s.size / 2]
+        else (s[s.size / 2 - 1] + s[s.size / 2]) / 2f
+    }
+
+    val dynamicFreqMap = remember(dynamicPoints) {
+        dynamicPoints.groupingBy { it }.eachCount()
+    }
+
+    val dynamicMode = remember(dynamicFreqMap, dynamicMean) {
+        val maxF = dynamicFreqMap.values.maxOrNull() ?: 1
+        if (dynamicFreqMap.isNotEmpty() && maxF > 1) {
+            dynamicFreqMap.entries.firstOrNull { it.value == maxF }?.key ?: dynamicMean
+        } else {
+            dynamicMean
+        }
+    }
+
+    val modeColor = Color(0xFFFFB300)      // Amber Gold
+    val barColor = Color(0xFF26A69A)       // Teal
+    val meanLineColor = Color(0xFF00E676)  // Vivid Green
+    val medianLineColor = Color(0xFFE040FB)// Vivid Purple
+    val negDevColor = Color(0xFFFF5252)    // Coral Red
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        // View Selector Pill Tabs
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                0 to "📊 Ordered Values",
+                1 to "📈 Freq Histogram",
+                2 to "⚖️ Deviations (x - x̄)"
+            ).forEach { (idx, title) ->
+                if (viewMode == idx) {
+                    FilledTonalButton(
+                        onClick = { viewMode = idx },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(title, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { viewMode = idx },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(title, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Main Statistical Canvas
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF15161E))
+        ) {
+            val canvasW = size.width
+            val canvasH = size.height
+            val padL = 36f
+            val padR = 24f
+            val padT = 24f
+            val padB = 34f
+            val plotW = canvasW - padL - padR
+            val plotH = canvasH - padT - padB
+
+            val paint = Paint().apply {
+                isAntiAlias = true
+                textSize = 24f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+
+            // Draw Background Gridlines
+            for (g in 0..4) {
+                val gy = padT + (plotH / 4f) * g
+                drawLine(
+                    color = Color.White.copy(alpha = 0.08f),
+                    start = Offset(padL, gy),
+                    end = Offset(padL + plotW, gy),
+                    strokeWidth = 1f
+                )
+            }
+
+            when (viewMode) {
+                0 -> {
+                    // ── Mode 0: Ordered Values Bar Chart ──
+                    val maxVal = maxOf((dynamicPoints.maxOrNull() ?: 20f) * 1.15f, dynamicMean * 1.2f, 10f)
+                    val n = dynamicPoints.size
+                    val slotW = plotW / n.toFloat()
+                    val barW = slotW * 0.70f
+
+                    // Draw Bars
+                    dynamicPoints.forEachIndexed { i, v ->
+                        val barHeight = (v / maxVal) * plotH * animProgress.value
+                        val bx = padL + i * slotW + (slotW - barW) / 2f
+                        val by = padT + plotH - barHeight
+                        val isModeVal = abs(v - dynamicMode) < 0.01f
+
+                        val c = if (isModeVal) modeColor else barColor
+                        drawRoundRect(
+                            color = c,
+                            topLeft = Offset(bx, by),
+                            size = Size(barW, barHeight),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+
+                        // Value label on top of bar
+                        paint.color = c.toArgb()
+                        paint.textSize = 20f
+                        paint.textAlign = Paint.Align.CENTER
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "%.0f".format(Locale.US, v),
+                            bx + barW / 2f,
+                            by - 6f,
+                            paint
+                        )
+
+                        // Student rank index below
+                        paint.color = Color.White.copy(alpha = 0.5f).toArgb()
+                        paint.textSize = 18f
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "#${i + 1}",
+                            bx + barW / 2f,
+                            padT + plotH + 20f,
+                            paint
+                        )
+                    }
+
+                    // Mean Line (Horizontal Dashed)
+                    val meanY = padT + plotH - (dynamicMean / maxVal) * plotH
+                    if (meanY in padT..(padT + plotH)) {
+                        drawLine(
+                            color = meanLineColor,
+                            start = Offset(padL, meanY),
+                            end = Offset(padL + plotW, meanY),
+                            strokeWidth = 3f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                        )
+                        paint.color = meanLineColor.toArgb()
+                        paint.textSize = 20f
+                        paint.textAlign = Paint.Align.LEFT
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "x̄ = %.1f".format(Locale.US, dynamicMean),
+                            padL + 6f,
+                            meanY - 6f,
+                            paint
+                        )
+                    }
+
+                    // Median Line (Horizontal Dashed)
+                    val medianY = padT + plotH - (dynamicMedian / maxVal) * plotH
+                    if (medianY in padT..(padT + plotH) && abs(medianY - meanY) > 8f) {
+                        drawLine(
+                            color = medianLineColor,
+                            start = Offset(padL, medianY),
+                            end = Offset(padL + plotW, medianY),
+                            strokeWidth = 3f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 4f)
+                        )
+                        paint.color = medianLineColor.toArgb()
+                        paint.textSize = 20f
+                        paint.textAlign = Paint.Align.RIGHT
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "Med = %.1f".format(Locale.US, dynamicMedian),
+                            padL + plotW - 6f,
+                            medianY - 6f,
+                            paint
+                        )
+                    }
+                }
+
+                1 -> {
+                    // ── Mode 1: Frequency Distribution Histogram ──
+                    val sortedKeys = dynamicFreqMap.keys.sorted()
+                    val maxFreq = maxOf((dynamicFreqMap.values.maxOrNull() ?: 1) + 1, 3)
+                    val numSlots = sortedKeys.size
+                    val slotW = plotW / numSlots.toFloat()
+                    val barW = slotW * 0.70f
+
+                    sortedKeys.forEachIndexed { i, key ->
+                        val count = dynamicFreqMap[key] ?: 0
+                        val barHeight = (count.toFloat() / maxFreq.toFloat()) * plotH * animProgress.value
+                        val bx = padL + i * slotW + (slotW - barW) / 2f
+                        val by = padT + plotH - barHeight
+                        val isModeVal = abs(key - dynamicMode) < 0.01f
+
+                        val c = if (isModeVal) modeColor else Color(0xFF42A5F5)
+                        drawRoundRect(
+                            color = c,
+                            topLeft = Offset(bx, by),
+                            size = Size(barW, barHeight),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+
+                        // Frequency count on top of bar
+                        paint.color = c.toArgb()
+                        paint.textSize = 20f
+                        paint.textAlign = Paint.Align.CENTER
+                        val label = if (isModeVal) "f=$count 👑" else "f=$count"
+                        drawContext.canvas.nativeCanvas.drawText(
+                            label,
+                            bx + barW / 2f,
+                            by - 6f,
+                            paint
+                        )
+
+                        // Score value below
+                        paint.color = Color.White.copy(alpha = 0.8f).toArgb()
+                        paint.textSize = 19f
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "%.0f".format(Locale.US, key),
+                            bx + barW / 2f,
+                            padT + plotH + 22f,
+                            paint
+                        )
+                    }
+                }
+
+                2 -> {
+                    // ── Mode 2: Mean Deviations Plot (x_i - x̄) ──
+                    val centerY = padT + plotH / 2f
+                    val maxDev = maxOf(dynamicPoints.maxOfOrNull { abs(it - dynamicMean) } ?: 10f, 6f)
+                    val halfH = plotH / 2f
+                    val n = dynamicPoints.size
+                    val slotW = plotW / n.toFloat()
+                    val barW = slotW * 0.65f
+
+                    // Center Baseline (Mean x̄)
+                    drawLine(
+                        color = meanLineColor,
+                        start = Offset(padL, centerY),
+                        end = Offset(padL + plotW, centerY),
+                        strokeWidth = 2f
+                    )
+                    paint.color = meanLineColor.toArgb()
+                    paint.textSize = 18f
+                    paint.textAlign = Paint.Align.LEFT
+                    drawContext.canvas.nativeCanvas.drawText("Center of Mass: x̄ = %.1f".format(Locale.US, dynamicMean), padL + 4f, centerY - 6f, paint)
+
+                    dynamicPoints.forEachIndexed { i, v ->
+                        val dev = v - dynamicMean
+                        val devH = (abs(dev) / maxDev) * halfH * animProgress.value
+                        val bx = padL + i * slotW + (slotW - barW) / 2f
+                        val isPos = dev >= 0f
+
+                        val by = if (isPos) centerY - devH else centerY
+                        val c = if (isPos) meanLineColor else negDevColor
+
+                        drawRoundRect(
+                            color = c,
+                            topLeft = Offset(bx, by),
+                            size = Size(barW, devH),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+
+                        // Deviation text
+                        paint.color = c.toArgb()
+                        paint.textSize = 18f
+                        paint.textAlign = Paint.Align.CENTER
+                        val textY = if (isPos) by - 4f else by + devH + 16f
+                        val devSign = if (isPos) "+%.1f".format(Locale.US, dev) else "%.1f".format(Locale.US, dev)
+                        drawContext.canvas.nativeCanvas.drawText(devSign, bx + barW / 2f, textY, paint)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Live Mathematical Telemetry HUD
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Live Statistics Telemetry",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "N = ${dynamicPoints.size} data points",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Mean x̄ = %.2f".format(Locale.US, dynamicMean), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = meanLineColor)
+                    Text("Median = %.2f".format(Locale.US, dynamicMedian), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = medianLineColor)
+                    Text("Mode = %.1f".format(Locale.US, dynamicMode), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = modeColor)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Interactive "What-If?" Outlier Explorer
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Outlier Experiment: ${if (outlierShift >= 0) "+${outlierShift.toInt()}" else "${outlierShift.toInt()}"} marks",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(0f to "Reset", 10f to "+10", 30f to "+30", 50f to "Extreme").forEach { (shift, label) ->
+                    OutlinedButton(
+                        onClick = { outlierShift = shift },
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.height(26.dp)
+                    ) {
+                        Text(label, fontSize = 9.sp)
+                    }
+                }
+            }
+        }
+
+        Slider(
+            value = outlierShift,
+            onValueChange = { outlierShift = it },
+            valueRange = -5f..60f,
+            modifier = Modifier.fillMaxWidth().height(30.dp)
+        )
+
+        // Mathematical Step-by-Step Proof Box
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF1E202A),
+            border = BorderStroke(1.dp, Color(0xFF2C2F3D)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    "Step-by-Step Mathematical Derivation:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF81D4FA)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "1. Mean: x̄ = (∑ x) / N = (${dynamicPoints.sum().toInt()}) / ${dynamicPoints.size} = %.2f".format(Locale.US, dynamicMean),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f)
+                )
+                val half = dynamicPoints.size / 2
+                val medExplanation = if (dynamicPoints.size % 2 == 1) {
+                    "Middle value (rank ${half + 1}) = %.1f".format(Locale.US, dynamicMedian)
+                } else {
+                    "Average of ranks $half & ${half + 1} = (%.1f + %.1f)/2 = %.2f".format(Locale.US, dynamicPoints[half - 1], dynamicPoints[half], dynamicMedian)
+                }
+                Text(
+                    "2. Median: $medExplanation",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f)
+                )
+                Text(
+                    "3. Mode: Value %.1f occurs with highest frequency (${dynamicFreqMap[dynamicMode] ?: 1} times)".format(Locale.US, dynamicMode),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f)
                 )
             }
         }

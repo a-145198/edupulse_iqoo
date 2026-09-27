@@ -22,6 +22,7 @@ import com.edupulse.app.tts.TtsManager
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,7 +46,9 @@ data class ChatMessage(
     val ocrFixes: List<OcrFix> = emptyList(),
     val diagram: PhysicsDiagram? = null,
     val isStreaming: Boolean = false,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val okfNode: String? = null,  // chapter title matched by OKF grounding, shown as proof badge
+    val isGeneratingSimulation: Boolean = false
 )
 
 enum class AppLanguage(val displayName: String, val promptInstruction: String) {
@@ -133,13 +136,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Pre-initialize OKF repository in the background
+        // Pre-initialize OKF repository and Formula repository in the background
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 com.edupulse.app.knowledge.OkfRepository.initialize(application)
                 Log.d("HomeViewModel", "OKF repository pre-initialized")
             } catch (e: Exception) {
                 Log.w("HomeViewModel", "OKF background init: ${e.message}")
+            }
+            try {
+                com.edupulse.app.knowledge.FormulaRepository.initialize(application)
+                Log.d("HomeViewModel", "Formula repository pre-initialized")
+            } catch (e: Exception) {
+                Log.w("HomeViewModel", "Formula background init: ${e.message}")
             }
         }
     }
@@ -495,7 +504,23 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val langInstruction = _uiState.value.selectedLanguage.promptInstruction
 
                 val okfGrounding = com.edupulse.app.knowledge.OkfRepository.getGroundingPrompt(getApplication(), messageText)
-                val effectivePrompt = if (okfGrounding != null) "$messageText\n$okfGrounding" else messageText
+                val formulaGrounding = com.edupulse.app.knowledge.FormulaRepository.getGroundingPrompt(getApplication(), messageText)
+
+                val okfMatchedNode = if (okfGrounding != null) {
+                    com.edupulse.app.knowledge.OkfRepository.findMatchingNodes(getApplication(), messageText, limit = 1)
+                        .firstOrNull()?.let { "${it.chapterTitle} (${it.subject.replaceFirstChar { c -> c.uppercase() }} Cl.${it.classLevel})" }
+                } else {
+                    com.edupulse.app.knowledge.FormulaRepository.findMatchingFormula(getApplication(), messageText)
+                        ?.let { "${it.topic} (${it.subject} - Verified Formulas)" }
+                }
+
+                val groundingBlocks = listOfNotNull(okfGrounding, formulaGrounding)
+                val effectivePrompt = if (groundingBlocks.isNotEmpty()) {
+                    "$messageText\n${groundingBlocks.joinToString("\n")}"
+                } else {
+                    messageText
+                }
+                Log.i("HomeViewModel", "Knowledge Grounding: ${okfMatchedNode ?: "none"} | prompt length: ${effectivePrompt.length}")
 
                 GemmaEngine.chat(
                     effectivePrompt,
@@ -505,11 +530,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 ).collect { chunk ->
                     responseBuilder.append(chunk)
                     val currentText = responseBuilder.toString()
+                    val cleanStream = DiagramExtractor.stripDiagramTags(currentText)
+                    val liveDiagram = initialDiagram ?: DiagramExtractor.extract(currentText, messageText)
                     _uiState.update { state ->
                         state.copy(
                             messages = state.messages.map { msg ->
                                 if (msg.id == assistantMsgId) {
-                                    msg.copy(text = currentText, diagram = msg.diagram ?: initialDiagram, isStreaming = true)
+                                    msg.copy(
+                                        text = cleanStream,
+                                        diagram = liveDiagram ?: msg.diagram,
+                                        isStreaming = true
+                                    )
                                 } else {
                                     msg
                                 }
@@ -520,7 +551,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
                 val fullResponse = responseBuilder.toString()
                 Log.e("HomeViewModel", ">>> Finished chat collection! Received ${fullResponse.length} chars")
-                val diagram = DiagramExtractor.extract(fullResponse, messageText) ?: initialDiagram
+                val diagram = initialDiagram ?: DiagramExtractor.extract(fullResponse, messageText)
                 val cleanText = DiagramExtractor.stripDiagramTags(fullResponse)
                 val displayText = if (cleanText.isNotBlank()) {
                     cleanText
@@ -533,9 +564,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedMessages = _uiState.value.messages.map { msg ->
                     if (msg.id == assistantMsgId) {
                         msg.copy(
-                            text = cleanText,
+                            text = displayText,
                             diagram = diagram,
-                            isStreaming = false
+                            isStreaming = false,
+                            isGeneratingSimulation = false,
+                            okfNode = okfMatchedNode
                         )
                     } else {
                         msg
@@ -553,7 +586,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         com.edupulse.app.history.QuerySubject.PHYSICS -> "Physics: ${messageText.take(28)}"
                         com.edupulse.app.history.QuerySubject.CHEMISTRY -> "Chemistry: ${messageText.take(28)}"
                         com.edupulse.app.history.QuerySubject.BIOLOGY -> "Biology: ${messageText.take(28)}"
-                        com.edupulse.app.history.QuerySubject.MATH -> "Math: ${messageText.take(28)}"
+                        com.edupulse.app.history.QuerySubject.MATH -> {
+                            if (diagram is PhysicsDiagram.Statistical) "Statistics (x̄=%.1f, Med=%.1f)".format(Locale.US, diagram.mean, diagram.median)
+                            else "Math: ${messageText.take(28)}"
+                        }
                         com.edupulse.app.history.QuerySubject.GENERAL -> if (messageText.length > 28) messageText.take(28) + "..." else messageText
                     }
                 } else {
@@ -611,6 +647,35 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun requestSimulationForMessage(assistantMsgId: String, query: String) {
+        val msg = _uiState.value.messages.find { it.id == assistantMsgId } ?: return
+        val diagram = DiagramExtractor.extract(msg.text, query) ?: return
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages.map { m ->
+                    if (m.id == assistantMsgId) m.copy(diagram = diagram, isGeneratingSimulation = false) else m
+                }
+            )
+        }
+        viewModelScope.launch { persistSession() }
+    }
+
+    private suspend fun persistSession() {
+        val msgs = _uiState.value.messages
+        val session = com.edupulse.app.history.ChatSession(
+            id = _uiState.value.currentSessionId,
+            title = _uiState.value.currentSessionTitle,
+            subject = _uiState.value.currentSessionSubject,
+            createdAt = msgs.firstOrNull()?.timestamp ?: System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis(),
+            languageCode = _uiState.value.selectedLanguage.name,
+            messages = msgs
+        )
+        val updatedSessions = com.edupulse.app.history.HistoryRepository.saveSession(getApplication(), session)
+        val legacyHistory = com.edupulse.app.history.HistoryRepository.getHistory(getApplication())
+        _uiState.update { it.copy(sessions = updatedSessions, historyItems = legacyHistory) }
     }
 
     // Backward compatibility helper

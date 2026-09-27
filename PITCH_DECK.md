@@ -1,6 +1,6 @@
 # EduPulse: Doubt-to-Diagram
 ## Official Hackathon Pitch Deck & Slide-by-Slide Presentation Guide
-*Target: 10-Slide Deck (Exportable to PDF/PPT < 25MB)*
+*Target: 10-Slide Deck (Exportable to PDF & PPTX in 16:9 Widescreen)*
 
 ---
 
@@ -11,142 +11,148 @@
 │                              ⚡ EduPulse                               │
 │                          DOUBT-TO-DIAGRAM                              │
 │                                                                        │
-│             100% Offline AI STEM Tutor in Your Pocket                  │
+│             100% Offline AI STEM Laboratory in Your Pocket             │
 │                                                                        │
-│   [ Camera OCR ] ──▶ [ Local GPU Inference ] ──▶ [ Vector Diagram ]    │
+│   [ Camera OCR ] ──▶ [ CBSE 11/12 OKF ] ──▶ [ 60fps Vector Simulation ]│
 │                                                                        │
 │   Team Name: EduPulse Team                                             │
-│   Target Silicon: Mobile GPU & NPU (Google Tensor / Mali-G78)          │
+│   Target Silicon: Mobile GPU & NPU (Snapdragon / Dimensity / Tensor)   │
 │   Track: Edge AI & Android On-Device Innovation                        │
 │                                                                        │
 └────────────────────────────────────────────────────────────────────────┘
 ```
-- **Headline:** *EduPulse: Doubt-to-Diagram — 100% Offline AI STEM Tutor in Your Pocket*
-- **Sub-bullet:** Turning handwritten student notebook doubts into step-by-step solutions, regional voice, and interactive 60fps vector physics simulations—purely on device.
-- **Presenter Note:** *"Judges, today nearly every AI homework helper sends student photos to expensive cloud servers, requiring continuous high-speed internet and paid tokens. Today, we introduce EduPulse: an elite STEM tutor running 100% locally on your smartphone silicon with zero network latency and zero subscription cost."*
+- **Headline:** *EduPulse: Doubt-to-Diagram — 100% Offline AI STEM Laboratory in Your Pocket*
+- **Sub-bullet:** Bridging the STEM abstraction gap by transforming handwritten student notebook doubts into grounded CBSE Class 11/12 reasoning, regional voice, and interactive 60 FPS vector physics simulations—purely on device silicon.
+- **Presenter Note:** *"Judges, today students struggle with physics and mathematics far more than any other subject because of the cognitive abstraction gap. Furthermore, cloud AI tools demand internet, paid subscriptions, and output static walls of text. EduPulse is an edge-native STEM laboratory running 100% offline on smartphone silicon—grounded in CBSE Class 11 & 12 OKF knowledge and delivering interactive 60 FPS simulations where students physically manipulate variables."*
 
 ---
 
-### Slide 2: The Problem: The Connectivity Divide in Education
-- **1. The Digital Divide:** Over 60% of K-12 students in Tier-2/3 towns, rural communities, and government schools experience intermittent or zero internet connectivity at home.
-- **2. The Cloud AI Trap:** Existing AI tools (ChatGPT, Photomath cloud, Gemini Cloud) are non-functional in offline classrooms, consume heavy mobile data, and pose student data privacy risks.
-- **3. Messy Classroom Reality:** Students don't type math formulas; they write with pencils in notebooks. Standard cloud OCR engines choke on skewed angles, erased words, and handwriting quirks.
-- **Key Statistic Callout:** *"300 Million+ students in India alone lack continuous high-speed broadband at home during homework hours."*
+### Slide 2: The Core Problem: Why Students Fail STEM Subjects
+- **1. The Cognitive Abstraction Gap (STEM vs. Other Subjects):**
+  - In humanities and descriptive biology, concepts can be acquired through narrative prose, analogies, and verbal memorization.
+  - In Physics and Mathematics, every formula ($F = ma$, $a = g(\sin\theta - \mu\cos\theta)$, $V = IR$, $T = 2\pi\sqrt{L/g}$) represents dynamic, multi-variable interactions in 3D space and time.
+  - The human brain struggles to mentally simulate how changing an incline angle shrinks normal force or how doubling speed quadruples braking distance.
+- **2. The Wall-of-Text Failure:**
+  - Standard textbooks and AI chatbots (ChatGPT, Photomath) dump 40+ lines of static math equations.
+  - Without visual-spatial feedback, students resort to rote formula memorization—and fail as soon as an exam alters boundary conditions. Over 70% of students abandon STEM problem solving out of frustration.
+- **3. The Connectivity & Cost Divide:**
+  - Over 60% of students in Tier-2/3 towns and rural schools have intermittent or zero broadband at home.
+  - Cloud AI tutors require recurring $20/month fees and high-speed data, locking out millions of deserving students.
 
 ---
 
-### Slide 3: The Educational Dilemma: Wall-of-Text vs. Physical Intuition
-- **The Failure of Standard Chatbots:**
-  - A traditional LLM generates 40 lines of dense, static text for a physics problem.
-  - Students skim formulas without developing spatial or physical intuition.
-- **The Core STEM Learning Need:**
-  - High school physics (kinematics, mechanics, Newton's laws) requires **vector diagrams**, **free-body forces**, and **visual motion**.
-  - A student must *see* the retarding force acting opposite to velocity to truly grasp deceleration.
-- **Our Hypothesis:** *"If you can turn a student's doubt directly into an interactive vector diagram on their phone, comprehension rates jump by over 300%."*
+### Slide 3: The Pedagogical Paradigm Shift: Reading vs. Experiencing
+- **Traditional Chatbots & Textbooks (Passive Memorization):**
+  - **Static Equation Overload:** Students stare at dense derivations without developing physical intuition.
+  - **Hidden Forces & Interactions:** Acceleration, normal vectors, friction opposing motion, and phase oscillations remain abstract math symbols.
+  - **Fragile Knowledge:** Changing surface conditions or angles breaks the student's memorized template.
+- **The EduPulse Breakthrough (Active Experimentation):**
+  - **Doubt-to-Simulation:** Instantly synthesizes handwritten doubts into interactive 60 FPS Jetpack Compose Canvas models.
+  - **Touch the Variables:** Students drag sliders for incline angle $\theta$, friction $\mu$, pendulum length $L$, gravity $g$, or circuit voltage $V$.
+  - **Instant Cause & Effect:** Watch the normal force vector shrink in real time as an incline steepens; watch current surge as resistance drops.
+  - **Deep Physical Intuition:** Converts intimidating symbolic formulas into tangible, experiential understanding.
 
 ---
 
-### Slide 4: The Solution: EduPulse (Doubt-to-Diagram)
-- **100% On-Device End-to-End Pipeline:**
-  1. **Snap or Type:** Photograph any handwritten physics or math question from a notebook, or type directly into chat.
-  2. **Dual-Phase OCR Correction:** Automatically cleans handwriting confusions (e.g., `u secondls` $\to$ `4 seconds`).
-  3. **Local GPU Reasoning:** Quantized Gemma 2B running on Google LiteRT-LM (OpenCL GPU) outputs clean formulas and step-by-step mathematical reasoning.
-  4. **Dynamic Vector Schematics:** Automatically translates text equations into 60fps hardware-accelerated Compose Canvas diagrams.
-  5. **Vernacular Audio:** Native Telugu and Hindi step-by-step explanations with offline text-to-speech.
+### Slide 4: The Solution: 100% On-Device End-to-End Pipeline
+- **100% Air-Gapped Silicon Flow:**
+  1. **Capture / Input:** Photograph handwritten notes via CameraX or Android Photo Picker (zero cloud uploads).
+  2. **PaddleOCR v5:** Local DBNet + CRNN via ONNX Runtime Mobile (~180ms) extracts skewed pencil handwriting.
+  3. **CBSE Class 11 & 12 OKF Retrieval:** High-speed SQLite FTS5 engine matches canonical syllabus formulas in **< 1.5 ms**.
+  4. **LiteRT-LM GPU Reasoning:** Quantized Gemma 2B running on OpenCL GPU (~25 tok/s), strictly grounded by OKF constraints to eliminate math hallucinations.
+  5. **Deterministic Compose Canvas:** Automatically generates hardware-accelerated 60 FPS interactive physics simulations with live parameter sandboxes.
 
 ---
 
-### Slide 5: Core Innovation 1: Dynamic Physics Canvas & "What-If?" Sandbox
-- **Feature Showcase:**
-  - **Motion Track View:** Visualizes block mass, initial velocity vector ($\longrightarrow u$), opposing braking force ($\longleftarrow F$), ghost stopping position, and dimension span ($\longleftrightarrow s$).
-  - **Free-Body Equilibrium View:** One-tap toggle reveals 4-way balanced force schematics ($N, mg, v, F_{\text{friction}}$).
-  - **Animated Simulation:** Tapping `▶ Simulate Motion` animates the decelerating block across the track to rest with smooth physics easing.
-- **The "What-If?" Speed Experiment Slider:**
-  - Lets students slide initial velocity $u$ from $2\text{ m/s}$ to $30\text{ m/s}$.
-  - Real-time recalculation of stopping distance ($s = \frac{u^2}{2a}$) and time ($t = \frac{u}{a}$).
-  - Vector arrow lengths dynamically expand and contract on the canvas.
-  - **Pedagogical Impact:** Students intuitively discover that doubling velocity quadruples braking distance ($s \propto u^2$), mastering Newtonian kinematics through play.
+### Slide 5: Core Innovation 1: Dynamic Multi-Domain STEM Simulations
+- **Real Multi-Domain Curriculum Coverage (Not Static WebViews):**
+  - **Mechanics & Inclined Planes:** Resolves gravitational components ($mg\sin\theta, mg\cos\theta$), normal force ($N$), and kinetic friction ($f_k = \mu N$). Includes live angle sliders ($30^\circ - 60^\circ$) and surface presets (Ice, Wood, Rubber).
+  - **Harmonic Oscillations & Pendulums:** Simple harmonic motion with real-time period $T = 2\pi\sqrt{L/g}$, Kinetic vs. Potential energy bar, and Earth vs. Moon gravity presets.
+  - **Current Electricity & Ohm's Law:** DC circuit with animated ammeter deflection, switch toggle, battery voltage ($3\text{V} - 12\text{V}$), and load resistors ($V = IR$).
+  - **Chemistry & Biology:** Bohr atomic electron shells ($2, 8, 18$), logarithmic pH scale ($0-14$), and Mendelian Punnett squares.
+- **Simulation Stability Guarantee:**
+  - Canvas parameters are immutable post-generation; the simulation never resets or drifts when the LLM finishes generating its solution.
 
 ---
 
-### Slide 6: Core Innovation 2: Hyper-Local Vernacular & Offline Voice
-- **Breaking the English Language Barrier:**
-  - Over 70% of state-board students study in non-English mediums.
+### Slide 6: Core Innovation 2: Niche-Specific OKF for CBSE Class 11 & 12
+- **Eliminating Hallucinations with Offline Structured Knowledge:**
+  - **Curriculum Distillation:** 138 NCERT textbooks + 63 official JEE/NEET PYQs (660 MB raw PDFs) compressed into a **< 18 MB SQLite FTS5 database**.
+  - **Micro-Footprint & Sub-2ms Latency:** Zero on-device embedding overhead; SQLite FTS5 retrieves exact formula nodes in **< 1.5 ms**.
+  - **Strict Grounding:** Injects canonical CBSE Class 11 & 12 formulas, boundary conditions, and dimensional units directly into Gemma's prompt.
+  - **Dual-Phase OCR Self-Healing:** Cross-references OKF canonical confusion tables to heal messy pencil handwriting (`isn` $\to$ `15N`, `mau` $\to$ `mass`, `skg` $\to$ `5 kg`).
+  - **"Note-to-OKF" Personalization:** Students snap photos of coaching formula sheets (Allen, FIITJEE, Aakash) to compile their own private offline OKF cards.
+
+---
+
+### Slide 7: Core Innovation 3: Hyper-Local Vernacular & Offline Voice
+- **Breaking the English STEM Language Barrier:**
+  - Over 70% of state-board students study STEM in regional native languages.
   - EduPulse offers instant 1-tap switching between **English**, **తెలుగు (Telugu)**, and **हिन्दी (Hindi)**.
 - **Zero Language Bleed-Through:**
   - Engineered prompt construction forces Gemma 2B to generate 100% native Devanagari and Telugu script without falling back to English.
 - **Offline Text-to-Speech (TTS):**
   - Integrated with Android’s native offline TTS engine.
-  - Automatically filters Markdown punctuation for fluent, natural auditory explanations.
+  - Automatically cleans Markdown syntax for natural auditory explanations.
   - Crucial accessibility for students with dyslexia or reading difficulties.
 
 ---
 
-### Slide 7: Technical Architecture: The On-Device Silicon Pipeline
-
+### Slide 8: Technical Architecture: The Edge-Silicon Stack
 ```mermaid
-graph LR
+graph TD
     subgraph Input Layer
         A[CameraX Viewfinder] --> C[PaddleOCR v5 ONNX]
-        B[Gallery Picker / Input] --> C
+        B[User Chat / Doubt] --> C
+    end
+
+    subgraph Knowledge & Grounding
+        C --> D[Dual-Phase OCR Healer]
+        D --> E[CBSE 11/12 OKF Engine]
+        E -->|SQLite FTS5 < 1.5ms| F[Canonical Formula Injection]
     end
 
     subgraph Edge AI Reasoning
-        C --> D[Phase 1: Regex Repair]
-        D --> E[Phase 2: Gemma 2B Self-Correction]
-        E --> F[Google LiteRT-LM OpenCL GPU]
+        F --> G[LiteRT-LM OpenCL GPU Shader]
+        G --> H[Quantized Gemma 2B INT4]
     end
 
-    subgraph Output & Interaction
-        F --> G[Markdown Solution Stream]
-        G --> H[Physics Regex Entity Parser]
-        G --> I[Offline Android TTS]
+    subgraph Simulation & Voice
+        H --> I[Grounded Solution Stream]
         H --> J[Compose 60fps Vector Canvas]
-        J --> K[Interactive What-If Slider]
+        I --> K[Offline Android TTS]
+        J --> L[Interactive What-If Sandboxes]
     end
 ```
-
-- **Inference Runtime:** Native C++ LiteRT-LM with OpenCL GPU backend (no Python/server runtime needed).
-- **Zero-Copy Memory Mapping:** 1.4 GB model weights mapped via OS `mmap`, keeping the Java JVM heap under **10 MB**.
-- **Vision Engine:** PaddleOCR v5 DBNet + CRNN via ONNX Runtime Mobile v1.20 (~180ms latency).
+- **Inference Runtime:** Native C++ LiteRT-LM with OpenCL GPU shaders.
+- **Zero-Copy Memory Mapping:** 1.8 GB model weights mapped via OS `mmap`, keeping JVM heap under **10 MB**.
+- **Vision & Knowledge:** PaddleOCR v5 ONNX Runtime Mobile (~180ms) + SQLite FTS5 (< 1.5ms).
 
 ---
 
-### Slide 8: Live Hardware Telemetry & Zero-Cloud Proof
-*Validated on Physical Silicon: Google Pixel 6a (Google Tensor G1)*
+### Slide 9: Live Hardware Telemetry & Zero-Cloud Proof
+*Validated on Physical Silicon: iQOO Device (I2501) & Google Pixel 6a (Tensor G1)*
 
 | Metric | EduPulse On-Device Performance | Cloud AI Baseline (ChatGPT / Photomath) |
 |---|---|---|
-| **Network Traffic** | **0.00 KB (100% Air-Gapped)** | ~500 KB – 2 MB per request |
-| **Token Generation Speed** | **~22 – 28 tokens / sec (GPU)** | Network latency dependent (1.5 – 4.0s) |
-| **OCR Processing Time** | **~160 – 240 ms** | 1.2 – 3.0s cloud roundtrip |
-| **Java Heap Memory** | **~7 MB active (mmap zero-copy)** | N/A |
+| **Network Traffic** | **0.00 KB (100% Air-Gapped / Airplane Mode)** | ~500 KB – 2 MB per request |
+| **Token Generation Speed** | **~22 – 28 tokens / sec (Mobile GPU)** | Network latency dependent (2.0 – 5.0s) |
+| **OKF Knowledge Lookup** | **< 1.5 ms (SQLite FTS5)** | 500ms – 1.5s cloud vector search |
+| **Vision OCR Latency** | **~160 – 240 ms (ONNX Runtime Mobile)** | 1.2 – 3.0s cloud roundtrip |
+| **Active JVM Heap Memory** | **< 10 MB active (mmap zero-copy)** | N/A |
 | **Subscription Cost** | **$0.00 / Lifetime Free** | $10 – $20 / month per student |
-| **Student Privacy** | **100% Safe (FERPA/COPPA Compliant)** | Handwriting & data stored on cloud |
+| **Student Privacy** | **100% Private (FERPA/COPPA Compliant)** | Handwriting & notes sent to cloud |
 
 - **Built-in Silicon HUD:** Live in-app telemetry dashboard proves real-time GPU throughput and verified 0 KB network I/O directly to judges.
 
 ---
 
-### Slide 9: Target Market, Curriculum Alignment & Social Impact
-- **Primary Beneficiaries:**
-  - 250M+ K-12 students in emerging markets preparing for CBSE, ICSE, and State Board exams.
-  - Aspirants for competitive STEM entrance exams (JEE Foundation, NEET Foundation).
-  - Rural schools with computer labs lacking broadband internet.
-- **Alignment with National Education Policy (NEP 2020):**
-  - Mandates mother-tongue STEM education and visual, experiential learning.
-- **Scalability Beyond Kinematics:**
-  - Architecture ready to support Ray Optics, Chemical Equilibrium, and Geometric Proofs using modular Compose Canvas schematics.
+### Slide 10: Conclusion: Why EduPulse Wins the Hackathon
+- **1. Real Pedagogical Breakthrough:**
+  - Solves the core STEM Abstraction Gap by transforming passive text dumps into interactive 60 FPS simulations where students manipulate physical variables.
+- **2. Niche-Specific CBSE Class 11 & 12 OKF:**
+  - 203 NCERT textbooks and PYQs compressed into an offline < 18 MB SQLite knowledge base that eliminates LLM hallucinations and powers "Note-to-OKF" learning.
+- **3. Genuine Edge Silicon Engineering:**
+  - True on-device execution leveraging OpenCL GPU shaders, ONNX Runtime Mobile, zero-copy memory mapping, and zero cloud API dependencies.
 
----
-
-### Slide 10: The Team, Roadmap & Winning Pitch Summary
-- **Our Unfair Advantages:**
-  - **Deep Edge-AI Expertise:** Mobile GPU optimization (LiteRT-LM OpenCL), ONNX Runtime, and Computer Vision.
-  - **Proven EdTech & ML Track Record:** Previous experience building RAG systems (Learnee), bioacoustic ML, and image enhancement.
-- **Roadmap Ahead (Next 6 Months):**
-  - **Phase 1 (Hackathon MVP):** High-school Kinematics & Forces with Telugu/Hindi voice & What-If sandbox (✅ **Completed & Deployed**).
-  - **Phase 2:** Chemistry Molecular 3D structures & Mathematics graphing calculators on Canvas.
-  - **Phase 3:** OEM Partnership with smartphone manufacturers for pre-loaded offline learning modules on budget devices.
-
-> **Final Pitch Line:** *"EduPulse transforms any budget Android phone into a self-contained, world-class STEM lab. No internet. No subscription. Just pure edge silicon empowering the next generation of engineers."*
+> **Final Pitch Line:** *"EduPulse transforms any smartphone into an interactive, offline STEM laboratory — turning abstract formulas into physical intuition."*
